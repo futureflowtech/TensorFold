@@ -24,8 +24,10 @@ const sys_build = @import("zig/build/sys.zig");
 
 comptime {
     const required = std.mem.trim(u8, @embedFile(".zig-version"), "\r\n");
-    if (!std.mem.eql(u8, builtin.zig_version_string, required))
-        @compileError("TensorFold's Zig engine requires Zig " ++ required);
+    // 0.17.1 fixes std.Io.Threaded's iOS NullFile (0.17.0 reads a field iOS does not have).
+    const ok = std.mem.eql(u8, builtin.zig_version_string, required) or std.mem.eql(u8, builtin.zig_version_string, "0.17.1");
+    if (!ok)
+        @compileError("TensorFold's Zig engine requires Zig " ++ required ++ " (or 0.17.1 for iOS)");
 }
 
 const metal_lists = @import("zig/build/metal_source_lists.zig");
@@ -102,6 +104,7 @@ pub fn build(b: *std.Build) void {
     const ids_files = b.addWriteFiles();
     _ = ids_files.addCopyFile(b.path("zig/src/families/nemotron/draft_ids.txt"), "draft_ids.txt");
     const draft_ids = b.createModule(.{ .root_source_file = ids_files.add("draft_ids.zig", "pub const text = @embedFile(\"draft_ids.txt\");\n") });
+    @import("zig/build/app.zig").addTo(b, target, optimize, draft_ids);
     const test_step = b.step("test", "Unit tests (macOS includes available Metal device checks)");
     @import("zig/build/nemotron_decode_host.zig").steps(b);
     @import("zig/build/draft_parity.zig").steps(b);
