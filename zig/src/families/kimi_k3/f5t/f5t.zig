@@ -7,6 +7,8 @@ pub const max_d = 8192;
 pub const max_m = 8192;
 /// The 128x112 F5T1 record used by the host and Metal codec tests.
 pub const synth_record = @embedFile("fixtures/synth_f5t.bin");
+/// The 112-float input the Metal codec test decodes with `synth_record`.
+pub const synth_x = @embedFile("fixtures/synth_x.bin");
 
 pub const Error = error{
     BadBank,
@@ -196,7 +198,8 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
     if (h.L != 8 and h.L != 10 and h.L != 12) return Error.BadRecord;
     if (h.block == 0 or h.block % 64 != 0 or h.m % h.block != 0) return Error.BadRecord;
     if (h.nsec > max_sections) return Error.BadRecord;
-    if (h.off_signs != 64 or !inRange(h.off_scale, @as(usize, h.d) * 4, h.used)) return Error.BadRecord;
+    if (h.off_signs != 64 or !inRange(h.off_signs, (@as(usize, h.d) + 7) / 8, h.used)) return Error.BadRecord;
+    if (!inRange(h.off_scale, @as(usize, h.d) * 4, h.used)) return Error.BadRecord;
     if (!inRange(h.off_sec, @as(usize, h.nsec) * 32, h.used)) return Error.BadRecord;
     if (h.off_scale % 4 != 0 or h.off_mix % 4 != 0 or h.off_sec % 4 != 0) return Error.BadRecord;
     const mix_flag = (h.flags & 1) != 0;
@@ -237,6 +240,7 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
         const seed_bytes = (seed_bits + 7) / 8;
         if (!inRange(s.off_seed, @intCast(seed_bytes), h.used)) return Error.BadSection;
         const builtin = version == 3 and (h.flags & 128) != 0;
+        if (builtin and h.L != 10) return Error.BadTable;
         const tab = if (builtin) blk: {
             if (s.cls > 6 or s.V != tvm10_v[s.cls] or s.B != tvm10_b[s.cls]) return Error.BadTable;
             break :blk tvm10_table[@intCast(tvm10_off[s.cls])..][0..(@as(usize, 1) << @intCast(h.L)) * s.V];

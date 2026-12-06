@@ -40,10 +40,10 @@ LAYER = {
     "ssm_f_a.weight": ("self_attn.f_a_proj.weight", "bf16"),
     "ssm_f_b.weight": ("self_attn.f_b_proj.weight", "bf16"),
     "ssm_beta.weight": ("self_attn.b_proj.weight", "bf16"),
-    "ssm_conv1d_q.weight": ("self_attn.q_conv1d.weight", "f32"),
-    "ssm_conv1d_k.weight": ("self_attn.k_conv1d.weight", "f32"),
-    "ssm_conv1d_v.weight": ("self_attn.v_conv1d.weight", "f32"),
-    "ssm_a": ("self_attn.A_log", "f32"),
+    "ssm_conv1d_q.weight": ("self_attn.q_conv1d.weight", "conv"),
+    "ssm_conv1d_k.weight": ("self_attn.k_conv1d.weight", "conv"),
+    "ssm_conv1d_v.weight": ("self_attn.v_conv1d.weight", "conv"),
+    "ssm_a": ("self_attn.A_log", "alog"),
     "ssm_dt.bias": ("self_attn.dt_bias", "f32"),
     "ssm_norm.weight": ("self_attn.o_norm.weight", "f32"),
     "attn_q_a.weight": ("self_attn.q_a_proj.weight", "bf16"),
@@ -219,7 +219,7 @@ def plan(g: GGUF) -> list[tuple[str, str, str]]:
         if m:
             n, kind = m.group(1), m.group(2)
             res = "self_attention_res_norm" if kind == "attn_norm" else "mlp_res_norm"
-            out.append((f"layers.{n}.{res}.weight", "bf16", gname))
+            out.append((f"layers.{n}.{res}.weight", "ones", gname))
         m = re.match(r"blk\.(\d+)\.attn_k_b\.weight$", gname)
         if m:
             n = m.group(1)
@@ -231,7 +231,7 @@ def plan(g: GGUF) -> list[tuple[str, str, str]]:
         if m and f"blk.{m.group(1)}.attn_k_b.weight" not in g.tensors:
             raise SystemExit(f"{gname} has no blk.{m.group(1)}.attn_k_b.weight")
     if "output_norm.weight" in g.tensors:
-        out.append(("output_attn_res_norm.weight", "bf16", "output_norm.weight"))
+        out.append(("output_attn_res_norm.weight", "ones", "output_norm.weight"))
     return out
 
 
@@ -306,13 +306,23 @@ def convert(g: GGUF, out: Path) -> Writer:
             k, v = values(g, kn), values(g, vn)
             # GGUF k_b is [head, kv_lora, nope]; v_b is [head, v, kv_lora].
             a = np.concatenate((k.transpose(0, 2, 1), v), axis=1).reshape(-1, k.shape[1])
+        elif op == "alog":
+            a = np.log(-values(g, src))
+        elif op == "conv":
+            a = values(g, src)
+            if a.ndim != 4 or a.shape[0] != 1:
+                raise SystemExit(f"{src}: convolution shape {a.shape} is not [1, W, 1, conv]")
+            a = a[0]
+        elif op == "ones":
+            a = np.ones(values(g, src).shape, dtype=np.float32)
         else:
             a = values(g, src)
             if op == "row":
                 a = a.reshape(1, -1)
+        f32 = op in ("f32", "alog", "conv")
         w.add(hf_name(target), a.shape,
-              a.astype("<f4").tobytes() if op == "f32" else bf16(a).tobytes(),
-              "F32" if op == "f32" else "BF16")
+              a.astype("<f4").tobytes() if f32 else bf16(a).tobytes(),
+              "F32" if f32 else "BF16")
     w.flush()
     (out / "model.safetensors.index.json").write_text(
         json.dumps({"metadata": {"total_size": w.total}, "weight_map": w.index}, separators=(",", ":"))

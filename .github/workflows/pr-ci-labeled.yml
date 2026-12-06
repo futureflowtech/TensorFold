@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.17.0
+          version: 0.17.1
           use-cache: false
       - name: Run fast PR checks
         env:
@@ -58,13 +58,13 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.17.0
+          version: 0.17.1
           use-cache: false
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .zig-cache
-          key: zig-build-v3-Linux-0.17.0-${{ github.sha }}
-          restore-keys: zig-build-v3-Linux-0.17.0-
+          key: zig-build-v3-Linux-0.17.1-${{ github.sha }}
+          restore-keys: zig-build-v3-Linux-0.17.1-
       - name: Let a restored cache fit this checkout
         run: zig run -OReleaseFast -mcpu=baseline tools/zig/zig_cache_restat.zig -- .zig-cache "$(dirname "$(command -v zig)")/lib" --prune || true
       - name: Run full Linux no-GPU host suite
@@ -86,7 +86,7 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.17.0
+          version: 0.17.1
           use-cache: false
       - name: Install NVIDIA CUDA compiler toolkit (no GPU required)
         env:

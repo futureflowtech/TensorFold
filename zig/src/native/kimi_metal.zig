@@ -127,11 +127,16 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
     const cache: u64 = if (o.prompt_cache_gib) |g| @intFromFloat(g * GiB) else GiB;
     const weight = try family.graph.weightBytes(gpa, c);
     var bank_bytes: u64 = 0;
-    if (c.f5t) for (0..c.layers) |li| for ([_][]const u8{ "gate", "up", "down" }) |kind| {
+    if (c.f5t) {
+        for (0..c.layers) |li| {
+            if (!c.isMoe(@intCast(li))) continue;
+            for ([_][]const u8{ "gate", "up", "down" }) |kind| {
         const path = try std.fmt.allocPrint(a, "{s}/f5t/blk.{d}.ffn_{s}_exps.f5vb", .{ o.dir, li, kind });
         defer a.free(path);
-        bank_bytes += (try std.Io.Dir.cwd().statFile(io, path, .{})).size;
-    };
+                bank_bytes += (try std.Io.Dir.cwd().statFile(io, path, .{})).size;
+            }
+        }
+    }
     const ram = mtl.ResidencySet.totalRam() orelse return error.KimiUnknownMemoryBudget;
     const limit = ram / 100 * mtl.ResidencySet.share_percent;
     // This conservative scratch allowance is checked against the actual allocations before the server starts.
