@@ -289,6 +289,8 @@ pub const Open = struct {
     speed_up: ?[]const u8 = null,
     prompt_cache_gib: ?f64 = null,
     prompt_cache_over_cap: bool = false,
+    /// Bounded in-app prompt reuse, budgeted beside streams and without server startup refusal.
+    app_cache_bytes: u64 = 0,
     ssd_experts_gib: ?f64 = null,
     ple_on_ssd: bool = false,
     fsr_trace: ?[]const u8 = null,

@@ -1,4 +1,5 @@
 //! The GPU device: queues, buffers (zero-copy over mmap too), events and residency sets.
+var force_row_path = std.atomic.Value(bool).init(false);
 const std = @import("std");
 const platform = @import("sys");
 const objc = @import("objc.zig");
@@ -78,7 +79,14 @@ pub const Device = struct {
     }
 
     /// Metal 4 tensor units (applegpu_g17, the M5, and later).
+    /// The E-series runs the M1-M4 row path even on tensor units; this is
+    /// process-global, matching one loaded model per app process.
+    pub fn setForceRowPath(on: bool) void {
+        force_row_path.store(on, .monotonic);
+    }
+
     pub fn tensorUnits(self: Device) bool {
+        if (force_row_path.load(.monotonic)) return false;
         return self.generation() >= 17;
     }
 

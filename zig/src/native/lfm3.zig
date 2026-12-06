@@ -120,7 +120,9 @@ pub fn open(a: std.mem.Allocator, gpa: std.mem.Allocator, io: std.Io, o: api.Ope
     h.cache = null;
     var why: []const u8 = "";
     const dev = model.device;
-    const plan = cache_fit.budget(
+    const plan = if (o.app_cache_bytes > 0)
+        metal_admit.appCache(dev, o.app_cache_bytes, @as(u64, @max(served, 2)) * per_stream)
+    else cache_fit.budget(
         o.prompt_cache_gib,
         o.prompt_cache_over_cap,
         dev.maxWorkingSet() -| dev.allocated() -| (8 << 30),
@@ -137,7 +139,7 @@ pub fn open(a: std.mem.Allocator, gpa: std.mem.Allocator, io: std.Io, o: api.Ope
         const rules: api.prompt_cache.Rules = if (warm_turns)
             .{ .chunk = 1, .min_prompt = 0, .warm = .waits }
         else
-            cacheRules();
+            if (o.app_cache_bytes > 0) .{ .chunk = prompt_chunk, .min_prompt = 0 } else cacheRules();
         h.cache = api.prompt_cache.Store.init(gpa, .{
             .ptr = h.metal,
             .vtable = &.{ .bytes = S.bytes, .save = S.save, .restore = S.restore, .drop = S.drop },

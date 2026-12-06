@@ -11,6 +11,23 @@ pub fn room(device: mtl.Device) u64 {
     return limit -| @max(cache_fit.footprint() orelse 0, device.allocated());
 }
 
+extern "c" fn os_proc_available_memory() usize;
+
+pub fn appCache(device: mtl.Device, maximum: u64, streams_bytes: u64) api.PromptCachePlan {
+    const margin = 512 << 20;
+    const available = if (@import("builtin").os.tag == .ios)
+        @min(os_proc_available_memory(), device.maxWorkingSet() -| device.allocated())
+    else
+        room(device);
+    const spare = available -| streams_bytes -| margin;
+    return .{
+        .source = .metal_working_set,
+        .budget_bytes = @min(maximum, spare),
+        .room_bytes = spare,
+        .margin_bytes = margin,
+    };
+}
+
 /// A plan's layout for streams without pages: all of a stream is fixed, and a one-byte page keeps the arithmetic whole.
 pub fn layout(stream_bytes: u64) kv_pool.Layout {
     return .{ .fixed_bytes = stream_bytes, .token_bytes = 1, .page_tokens = 1, .snap_bytes = 0 };
