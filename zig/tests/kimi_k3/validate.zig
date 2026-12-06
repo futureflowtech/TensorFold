@@ -181,6 +181,10 @@ pub fn main(init: std.process.Init) !void {
                 };
                 defer file.close(io);
                 const len = (try file.stat(io)).size;
+                if (len < 64) {
+                    r.bad("short bank {s}", .{path});
+                    continue;
+                }
                 const map = try std.posix.mmap(null, (len + std.heap.page_size_min - 1) & ~(std.heap.page_size_min - 1), .{ .READ = true }, .{ .TYPE = .PRIVATE }, file.handle, 0);
                 defer std.posix.munmap(map);
                 const bank = k3.f5t.parseBank(map[0..len], cfg.experts, m, d) catch {
