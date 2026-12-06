@@ -119,6 +119,9 @@ class GGUF:
                     dims = rd(f, "Q" * rd(f, "I")[0])
                     t, off = rd(f, "IQ")
                     entries.append((name, dims, t, off))
+                if kv.get("split.count") is not None:
+                    split_count = kv["split.count"]
+                    split_no.add(kv.get("split.no"))
                 start = f.tell()
                 start += (-start) % int(kv.get("general.alignment", 32))
             for k, v in kv.items():

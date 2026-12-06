@@ -68,7 +68,7 @@ kernel void k3_f5t_expert(device const uchar* rec [[buffer(0)]],
     for (uint j = 0; j < q; ++j) n[j] = tmp[j * width + i] * norm;
     for (uint k = 0; k < q; ++k) {
       float v = n[0];
-      if (q > 1) {
+      if (h.flags & 1u) {
         v = 0.0f;
         for (uint j = 0; j < q; ++j) v = fma(mix[k * q + j], n[j], v);
       }
@@ -152,7 +152,7 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
     for (uint j = 0; j < q; ++j) n[j] = tmp[j * width + i] * norm;
     for (uint k = 0; k < q; ++k) {
       float v = n[0];
-      if (q > 1) {
+      if (h.flags & 1u) {
         v = 0.0f;
         for (uint j = 0; j < q; ++j) v = fma(mix[k * q + j], n[j], v);
       }
