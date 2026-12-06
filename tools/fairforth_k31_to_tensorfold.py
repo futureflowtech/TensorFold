@@ -305,6 +305,8 @@ def convert(g: GGUF, out: Path) -> Writer:
             _, _, path, off = g.tensors[src]
             size = g.tensors[src][0][0]
             m = g.map(path)
+            if off + size > len(m):
+                raise SystemExit(f"{src}: bank record runs past {path}")
             (out / target).write_bytes(m[off : off + size])
             continue
         a = None

@@ -110,8 +110,7 @@ kernel void k3_f5t_expert(device const uchar* rec [[buffer(0)]],
   }
 }
 
-// Slot passes for the resident banks: one threadgroup per active expert, every routed pair of it,
-// bf16 in and out, and rows past the record's m zeroed up to the bank's M.
+// Slot pass: one threadgroup per active expert, every routed pair, bf16 in/out, rows past m zeroed to M.
 struct F5tArgs {
   uint pairs, M, latent, moe_inter, topk;
   float beta, lin;

@@ -29,10 +29,11 @@ pub const Bank = struct {
         const tvm = try device.buffer(table.len * @sizeOf(f32), mtl.ResourceOptions.shared);
         errdefer tvm.deinit();
         @memcpy(tvm.slice(f32, table.len), table);
-        for (parsed.entries) |e| if (e.off != 0) {
+        for (parsed.entries) |e| {
+            if (e.off == 0) return f5t.Error.BadRecord;
             const rec = try f5t.viewRecord(map[@intCast(e.off)..][0..e.len], e.m, e.d);
             if (rec.m() > m or rec.d() > d or rec.d() > 3584) return f5t.Error.BadRecord;
-        };
+        }
         const buf = try device.bufferNoCopy(map.ptr, map_len, mtl.ResourceOptions.shared);
         return .{ .map = map, .buf = buf, .tvm = tvm, .parsed = parsed };
     }

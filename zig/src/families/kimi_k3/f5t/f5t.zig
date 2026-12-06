@@ -1,5 +1,4 @@
-//! F5T1 / F5VB: the Fairforth K3.1 expert codec, parsed and decoded on the host.
-//! A bank holds one variable-size record per expert; a record is a trellis table plus signs and a gauge.
+//! F5T1/F5VB: the Fairforth K3.1 expert codec; a bank holds one variable-size record per expert.
 const std = @import("std");
 
 pub const max_sections = 15;

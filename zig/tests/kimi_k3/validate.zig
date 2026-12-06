@@ -193,13 +193,17 @@ pub fn main(init: std.process.Init) !void {
                 };
                 defer std.heap.page_allocator.free(bank.entries);
                 defer if (bank.masks.len != 0) std.heap.page_allocator.free(bank.masks);
-                for (bank.entries) |e| if (e.off != 0) {
+                for (bank.entries) |e| {
+                    if (e.off == 0) {
+                        r.bad("missing record in {s}", .{path});
+                        continue;
+                    }
                     const rec = k3.f5t.viewRecord(map[@intCast(e.off)..][0..e.len], e.m, e.d) catch {
                         r.bad("malformed record in {s}", .{path});
                         continue;
                     };
                     if (rec.m() > m or rec.d() > d or rec.d() > 3584) r.bad("bad geometry in {s}", .{path});
-                };
+                }
             }
         }
     }

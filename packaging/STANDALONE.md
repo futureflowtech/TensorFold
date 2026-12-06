@@ -15,7 +15,7 @@ or modify that frontend. Its `--version` must print `TensorFold mlx_tf 1.3.10` f
 
 ## Inputs and build
 
-Use Zig 0.17.0. Run one Zig build at a time, with `-j2`.
+Use Zig 0.17.1. Run one Zig build at a time, with `-j2`.
 The Windows Qwen4 executable needs the #6333 runtime in the checkout, Vulkan SDK headers, and the 28 qualified
 Qwen4 Vulkan 1.2 SPIR-V images accepted by that runtime. The release step selects x86_64-windows-gnu and
 ReleaseFast explicitly and embeds those images; it does not download or compile shaders.

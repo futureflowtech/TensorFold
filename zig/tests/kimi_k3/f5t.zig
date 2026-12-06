@@ -1,6 +1,4 @@
-//! A cut Kimi K3.1 with resident F5VB experts: load the graph, run a token, read the logits.
-//! The banks use the 128x112 codec fixture, so this proves routing, the slot kernels and the tail zeroing,
-//! not the real checkpoint's numbers.
+//! A cut Kimi K3.1 with resident F5VB experts: load, run a token, read the logits; the fixtures prove routing.
 const std = @import("std");
 const mtl = @import("metal");
 const k3 = @import("kimi_k3");
