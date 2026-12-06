@@ -198,9 +198,11 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
     if (h.nsec > max_sections) return Error.BadRecord;
     if (h.off_signs != 64 or !inRange(h.off_scale, @as(usize, h.d) * 4, h.used)) return Error.BadRecord;
     if (!inRange(h.off_sec, @as(usize, h.nsec) * 32, h.used)) return Error.BadRecord;
+    if (h.off_scale % 4 != 0 or h.off_mix % 4 != 0 or h.off_sec % 4 != 0) return Error.BadRecord;
     const mix_flag = (h.flags & 1) != 0;
     var mix: ?[]const f32 = null;
     if (mix_flag) {
+        if (h.d / (h.d & (0 -% h.d)) > 7) return Error.BadRecord;
         if (!inRange(h.off_mix, 49 * 4, h.used)) return Error.BadRecord;
         mix = sliceF32(bytes, h.off_mix, 49);
     }
@@ -227,6 +229,7 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
         if ((s.V != 1 and s.V != 2 and s.V != 4) or s.B < 1 or s.B > 8 or s.B >= h.L) return Error.BadSection;
         if (h.block % (32 * s.V) != 0) return Error.BadSection;
         if (s.k > h.d) return Error.BadSection;
+        if (s.off_cols % 4 != 0 or s.off_path % 4 != 0 or s.off_table % 4 != 0) return Error.BadSection;
         if (!inRange(s.off_cols, @as(usize, s.k) * 4, h.used)) return Error.BadSection;
         const np = h.m / (32 * s.V);
         if (!inRange(s.off_path, @as(usize, np) * s.k * s.B * 4, h.used)) return Error.BadSection;

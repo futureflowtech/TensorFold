@@ -37,6 +37,7 @@ pub const Graph = struct {
             if (layer.mlp.moe.f5t) |*f| {
                 inline for (.{ f.gate, f.up, f.down }) |b| {
                     try out.append(a, b.bank.buf);
+                    try out.append(a, b.bank.tvm);
                     try out.append(a, b.refs);
                 }
             }

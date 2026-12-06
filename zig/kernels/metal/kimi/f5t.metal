@@ -118,8 +118,8 @@ struct F5tArgs {
 };
 
 static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat* x, device bfloat* y,
-                                   uint M, threadgroup float* work, threadgroup float* tmp,
-                                   uint t, uint nt) {
+                                   device const float* tvm, uint M, threadgroup float* work,
+                                   threadgroup float* tmp, uint t, uint nt) {
   const device f5t_header& h = *(device const f5t_header*)rec;
   if (h.magic != 0x31543546u || h.version < 1 || h.version > 3 || h.d > F5T_MAX_D || h.d == 0) {
     for (uint i = t; i < M; i += nt) y[i] = bfloat(0.0f);
@@ -169,7 +169,7 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
     float acc = 0.0f;
     for (uint qq = 0; qq < h.nsec; ++qq) {
       const device f5t_section& s = sec[qq];
-      if (s.k > d) continue;
+      if (s.k > d || ((h.version == 3 && (h.flags & 128u)) && s.cls > 6)) continue;
       const uint np = m / (32 * s.V);
       const uint pk = row / (32 * s.V);
       if (pk >= np) continue;
@@ -178,7 +178,9 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
       const uint start = (pk * 32 * s.V) % block == 0;
       const device uint* path = (device const uint*)(rec + s.path);
       const device uchar* seed = rec + s.seed;
-      const device float* table = (device const float*)(rec + s.table);
+      const device float* table = (h.version == 3 && (h.flags & 128u))
+          ? tvm + tvm_off[s.cls]
+          : (device const float*)(rec + s.table);
       for (uint j = 0; j < s.k; ++j) {
         uint w[9];
         w[0] = start ? f5t_seed(seed, (pk * 32 * s.V / block) * s.k + j, L - s.B)
@@ -197,6 +199,7 @@ kernel void k3_f5t_up(device const uchar* bank [[buffer(0)]], device const ulong
                       device const bfloat* lat [[buffer(2)]], device const uint* slots [[buffer(3)]],
                       device const uint* nslots [[buffer(4)]], device const uint* pairs [[buffer(5)]],
                       device bfloat* out [[buffer(6)]], constant F5tArgs& a [[buffer(7)]],
+                      device const float* tvm [[buffer(8)]],
                       uint slot [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
                       uint nt [[threads_per_threadgroup]]) {
   if (slot >= nslots[0]) return;
@@ -205,7 +208,7 @@ kernel void k3_f5t_up(device const uchar* bank [[buffer(0)]], device const ulong
   threadgroup float work[F5T_MAX_D], tmp[F5T_MAX_D];
   for (uint r = 0; r < count; ++r) {
     const uint p = pairs[first + r];
-    f5t_decode_bf16(rec, lat + (p / a.topk) * a.latent, out + p * a.M, a.M, work, tmp, t, nt);
+    f5t_decode_bf16(rec, lat + (p / a.topk) * a.latent, out + p * a.M, tvm, a.M, work, tmp, t, nt);
   }
 }
 
@@ -213,6 +216,7 @@ kernel void k3_f5t_down(device const uchar* bank [[buffer(0)]], device const ulo
                         device const bfloat* act [[buffer(2)]], device const uint* slots [[buffer(3)]],
                         device const uint* nslots [[buffer(4)]], device const uint* pairs [[buffer(5)]],
                         device bfloat* out [[buffer(6)]], constant F5tArgs& a [[buffer(7)]],
+                        device const float* tvm [[buffer(8)]],
                         uint slot [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
                         uint nt [[threads_per_threadgroup]]) {
   if (slot >= nslots[0]) return;
@@ -221,7 +225,7 @@ kernel void k3_f5t_down(device const uchar* bank [[buffer(0)]], device const ulo
   threadgroup float work[F5T_MAX_D], tmp[F5T_MAX_D];
   for (uint r = 0; r < count; ++r) {
     const uint p = pairs[first + r];
-    f5t_decode_bf16(rec, act + p * a.moe_inter, out + p * a.M, a.M, work, tmp, t, nt);
+    f5t_decode_bf16(rec, act + p * a.moe_inter, out + p * a.M, tvm, a.M, work, tmp, t, nt);
   }
 }
 

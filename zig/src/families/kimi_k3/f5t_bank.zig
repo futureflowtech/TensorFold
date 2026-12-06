@@ -7,6 +7,7 @@ const kernels = @import("kernels.zig");
 pub const Bank = struct {
     map: []align(std.heap.page_size_min) u8,
     buf: mtl.Buffer,
+    tvm: mtl.Buffer,
     parsed: f5t.Bank,
 
     /// Open `path` as a bank of `n` experts shaped [m, d]; the file must be a whole F5VB bank.
@@ -23,12 +24,20 @@ pub const Bank = struct {
             if (parsed.masks.len != 0) std.heap.page_allocator.free(parsed.masks);
             std.heap.page_allocator.free(parsed.entries);
         }
+        const table = f5t.table();
+        const tvm = try device.buffer(table.len * @sizeOf(f32), mtl.ResourceOptions.shared);
+        errdefer tvm.deinit();
+        @memcpy(tvm.slice(f32, table.len), table);
+        for (parsed.entries) |e| if (e.off != 0) {
+            _ = try f5t.viewRecord(map[@intCast(e.off)..][0..e.len], e.m, e.d);
+        };
         const buf = try device.bufferNoCopy(map.ptr, map_len, mtl.ResourceOptions.shared);
-        return .{ .map = map, .buf = buf, .parsed = parsed };
+        return .{ .map = map, .buf = buf, .tvm = tvm, .parsed = parsed };
     }
 
     pub fn deinit(b: *Bank) void {
         b.buf.deinit();
+        b.tvm.deinit();
         std.posix.munmap(b.map);
         if (b.parsed.masks.len != 0) std.heap.page_allocator.free(b.parsed.masks);
         std.heap.page_allocator.free(b.parsed.entries);

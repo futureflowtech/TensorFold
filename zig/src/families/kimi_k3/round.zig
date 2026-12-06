@@ -43,6 +43,8 @@ pub const Scratch = struct {
     nslots: mtl.Buffer,
     pairs: mtl.Buffer,
     where: mtl.Buffer,
+    /// Pair index as the F5T kernels write it, for their combine.
+    pairid: mtl.Buffer,
     lat: mtl.Buffer,
     act: mtl.Buffer,
     xout: mtl.Buffer,
@@ -80,7 +82,8 @@ pub const Scratch = struct {
             .{ "rlogits", R * c.experts * 4 },                                    .{ "tids", P * 4 },
             .{ "tw", P * 4 },                                                     .{ "slots", c.experts * 3 * 4 },
             .{ "nslots", 16 },                                                    .{ "pairs", P * 4 },
-            .{ "where", P * 4 },                                                  .{ "lat", R * c.latent * 2 },
+            .{ "where", P * 4 },                                                  .{ "pairid", P * 4 },
+            .{ "lat", R * c.latent * 2 },
             .{ "act", P * c.moe_inter * 2 },                                      .{ "xout", P * c.latent * 2 },
             .{ "ysum", R * c.latent * 2 },                                        .{ "ynorm", R * c.latent * 2 },
             .{ "up", R * H * 2 },                                                 .{ "sact", R * c.shared_inter * 2 },
@@ -90,6 +93,7 @@ pub const Scratch = struct {
         };
         const opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
         inline for (sizes) |b| @field(s, b[0]) = try device.buffer(@max(b[1], 16), opts);
+        for (s.pairid.slice(u32, P), 0..) |*v, j| v.* = @intCast(j);
         return s;
     }
 

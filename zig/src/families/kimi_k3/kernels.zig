@@ -272,7 +272,7 @@ pub const Kernels = struct {
         e.dispatchGroups(mtl.Size.of(1, 1, 1), mtl.Size.of(threads, 1, 1));
     }
 
-    fn f5tBank(e: mtl.ComputeEncoder, p: mtl.Pipeline, bank: Ref, refs: Ref, x: Ref, slots: Ref, nslots: Ref, pairs: Ref, out: Ref, max_slots: u32, a: F5tArgs) void {
+    fn f5tBank(e: mtl.ComputeEncoder, p: mtl.Pipeline, bank: Ref, refs: Ref, tvm: Ref, x: Ref, slots: Ref, nslots: Ref, pairs: Ref, out: Ref, max_slots: u32, a: F5tArgs) void {
         e.setPipeline(p);
         e.setBuffer(bank.buf, bank.off, 0);
         e.setBuffer(refs.buf, refs.off, 1);
@@ -282,13 +282,14 @@ pub const Kernels = struct {
         e.setBuffer(pairs.buf, pairs.off, 5);
         e.setBuffer(out.buf, out.off, 6);
         e.setValue(a, 7);
+        e.setBuffer(tvm.buf, tvm.off, 8);
         e.dispatchGroups(mtl.Size.of(max_slots, 1, 1), mtl.Size.of(1024, 1, 1));
     }
 
     /// Gate and up through their banks, then SiTU(gate, up) in place of `act`.
-    pub fn f5tUp(k: *const Kernels, e: mtl.ComputeEncoder, gate: Ref, gate_refs: Ref, up: Ref, up_refs: Ref, lat: Ref, slots: Ref, nslots: Ref, pairs: Ref, act: Ref, up_out: Ref, max_slots: u32, a: F5tArgs) void {
-        f5tBank(e, k.f5t_up, gate, gate_refs, lat, slots, nslots, pairs, act, max_slots, a);
-        f5tBank(e, k.f5t_up, up, up_refs, lat, slots, nslots, pairs, up_out, max_slots, a);
+    pub fn f5tUp(k: *const Kernels, e: mtl.ComputeEncoder, gate: Ref, gate_refs: Ref, gate_tvm: Ref, up: Ref, up_refs: Ref, up_tvm: Ref, lat: Ref, slots: Ref, nslots: Ref, pairs: Ref, act: Ref, up_out: Ref, max_slots: u32, a: F5tArgs) void {
+        f5tBank(e, k.f5t_up, gate, gate_refs, gate_tvm, lat, slots, nslots, pairs, act, max_slots, a);
+        f5tBank(e, k.f5t_up, up, up_refs, up_tvm, lat, slots, nslots, pairs, up_out, max_slots, a);
         e.setPipeline(k.f5t_situ);
         e.setBuffer(act.buf, act.off, 0);
         e.setBuffer(up_out.buf, up_out.off, 1);
@@ -298,8 +299,8 @@ pub const Kernels = struct {
     }
 
     /// Down through its bank: x is each pair's activation, y is the pair's latent row.
-    pub fn f5tDown(k: *const Kernels, e: mtl.ComputeEncoder, bank: Ref, refs: Ref, act: Ref, slots: Ref, nslots: Ref, pairs: Ref, out: Ref, max_slots: u32, a: F5tArgs) void {
-        f5tBank(e, k.f5t_down, bank, refs, act, slots, nslots, pairs, out, max_slots, a);
+    pub fn f5tDown(k: *const Kernels, e: mtl.ComputeEncoder, bank: Ref, refs: Ref, tvm: Ref, act: Ref, slots: Ref, nslots: Ref, pairs: Ref, out: Ref, max_slots: u32, a: F5tArgs) void {
+        f5tBank(e, k.f5t_down, bank, refs, tvm, act, slots, nslots, pairs, out, max_slots, a);
     }
 
     /// KDA over a round: a threadgroup per (local head, segment), rows in order inside.

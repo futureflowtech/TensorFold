@@ -58,10 +58,10 @@ pub fn f5tRun(k: *const kernels.Kernels, c: *const Config, f: *const weights.F5t
     k.plan(e, sc.ref("tids"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("where"), .{ .pairs = pairs, .experts = c.experts, .first = 0, .last = c.experts });
     const max_slots = @min(c.experts, pairs);
     const up = kernels.F5tArgs{ .pairs = pairs, .M = c.moe_inter, .latent = c.latent, .moe_inter = c.moe_inter, .topk = c.topk, .beta = c.situ_beta, .lin = c.situ_linear };
-    k.f5tUp(e, .{ .buf = f.gate.bank.buf }, .{ .buf = f.gate.refs }, .{ .buf = f.up.bank.buf }, .{ .buf = f.up.refs }, sc.ref("lat"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("act"), sc.ref("xout"), max_slots, up);
+    k.f5tUp(e, .{ .buf = f.gate.bank.buf }, .{ .buf = f.gate.refs }, .{ .buf = f.gate.bank.tvm }, .{ .buf = f.up.bank.buf }, .{ .buf = f.up.refs }, .{ .buf = f.up.bank.tvm }, sc.ref("lat"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("act"), sc.ref("xout"), max_slots, up);
     var down = up;
     down.M = c.latent;
-    k.f5tDown(e, .{ .buf = f.down.bank.buf }, .{ .buf = f.down.refs }, sc.ref("act"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("xout"), max_slots, down);
+    k.f5tDown(e, .{ .buf = f.down.bank.buf }, .{ .buf = f.down.refs }, .{ .buf = f.down.bank.tvm }, sc.ref("act"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("xout"), max_slots, down);
     const per = c.experts / 8;
-    k.combine(e, sc.ref("xout"), sc.ref("where"), sc.ref("tw"), sc.ref("ysum"), sc.ref("tids"), sc.rows, false, per, 0, per, .{ .K = c.latent, .N = c.latent, .topk = c.topk, .rows_max = sc.rows, .beta = c.situ_beta, .lin = c.situ_linear });
+    k.combine(e, sc.ref("xout"), sc.ref("pairid"), sc.ref("tw"), sc.ref("ysum"), sc.ref("tids"), sc.rows, false, per, 0, per, .{ .K = c.latent, .N = c.latent, .topk = c.topk, .rows_max = sc.rows, .beta = c.situ_beta, .lin = c.situ_linear });
 }

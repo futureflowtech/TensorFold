@@ -149,7 +149,7 @@ class GGUF:
 def q6_values(blocks: np.ndarray) -> np.ndarray:
     """ggml's Q6_K: 256 values a block, d * scale * (q - 32)."""
     ql, qh, sc, d = blocks["ql"], blocks["qh"], blocks["sc"], blocks["d"].astype(np.float32)
-    out = np.empty(blocks.shape[:-1] + (256,), dtype=np.float32)
+    out = np.empty(blocks.shape[:-1] + (blocks.shape[-1], 256), dtype=np.float32)
     for half in range(2):
         for l in range(32):
             is_ = l // 16
@@ -166,7 +166,7 @@ def q6_values(blocks: np.ndarray) -> np.ndarray:
             )
             for j, qq in enumerate(q):
                 out[..., base + 32 * j] = d * sc[..., half * 8 + is_ + 2 * j] * (qq - 32)
-    return out
+    return out.reshape(blocks.shape[:-1] + (blocks.shape[-1] * 256,))
 
 
 def q8_values(blocks: np.ndarray) -> np.ndarray:
