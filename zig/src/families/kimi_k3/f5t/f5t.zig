@@ -384,6 +384,49 @@ pub fn matvec(r: Record, x: []const f32, out: []f32, rot: []f32, tmp: []f32) voi
     }
 }
 
+/// Each output row's sum of absolute terms: the bound the contract's gate 4 divides by.
+pub fn matvecMag(r: Record, x: []const f32, out: []f32, rot: []f32, tmp: []f32) void {
+    std.debug.assert(x.len >= r.h.d and out.len >= r.h.m and rot.len >= r.h.d and tmp.len >= r.h.d);
+    rotate(r, x, rot, tmp);
+    const gain: f32 = if ((r.h.flags & 4) != 0) @bitCast(r.h.rsv[0]) else 1.0;
+    var ii: u32 = 0;
+    while (ii < r.h.d) : (ii += 1) rot[ii] *= r.scale[ii] * gain;
+    @memset(out[0..r.h.m], 0);
+    for (0..r.nsec) |q| {
+        const s = r.sections[q];
+        const np = r.h.m / (32 * s.V);
+        var pk: u32 = 0;
+        while (pk < np) : (pk += 1) {
+            const row = pk * 32 * s.V;
+            const start = row % r.h.block == 0;
+            const pw = s.path[pk * s.k * s.B ..];
+            const pprev = if (start) null else s.path[(pk - 1) * s.k * s.B ..];
+            const sdbase = @as(usize, row / r.h.block) * s.k;
+            var acc: [128]f32 = undefined;
+            for (0..32 * s.V) |i| acc[i] = out[row + i];
+            var j: u32 = 0;
+            while (j < s.k) : (j += 1) {
+                var w: [9]u32 = @splat(0);
+                w[0] = if (start) seedAt(s.seed, sdbase + j, r.h.L - s.B) else pprev.?[(j + 1) * s.B - 1];
+                var z: u32 = 0;
+                while (z < s.B) : (z += 1) w[z + 1] = pw[j * s.B + z];
+                const xv = @abs(rot[@intCast(s.cols[j])]);
+                var l: u32 = 0;
+                while (l < 32) : (l += 1) {
+                    const st = state(&w, l, s.B, r.h.L);
+                    var v: u32 = 0;
+                    while (v < s.V) : (v += 1) {
+                        const idx = l * s.V + v;
+                        acc[idx] += @abs(s.table[st * s.V + v]) * xv;
+                    }
+                }
+            }
+            var i: u32 = 0;
+            while (i < 32 * s.V and row + i < r.h.m) : (i += 1) out[row + i] = acc[i];
+        }
+    }
+}
+
 /// The frozen TVM10 table, 18,432 floats in class order.
 pub fn table() []const f32 {
     return &tvm10_table;

@@ -19,6 +19,7 @@ const drama_combine = @import("metal_drama_combine.zig");
 const drama_cfg = @import("metal_drama_cfg.zig");
 const glm_eh_k = @import("metal_glm_eh.zig");
 const pair_k = @import("metal_pair.zig");
+const f5t_k = @import("metal_kimi_f5t.zig");
 const minimax_k = @import("metal_minimax.zig");
 const flash_pool = @import("metal_flashnext_pool.zig");
 const flash = @import("metal_flashnext.zig");
@@ -146,6 +147,19 @@ pub fn main(init: std.process.Init) !u8 {
             a.destroy(p);
         }
         pair_list.deinit(a);
+    }
+    var f5t_list: std.ArrayList(*f5t_k.Case) = .empty;
+    defer {
+        for (f5t_list.items) |p| a.destroy(p);
+        f5t_list.deinit(a);
+    }
+    for ([_]struct { builtin: bool, broken: bool }{ .{ .builtin = false, .broken = false }, .{ .builtin = true, .broken = false }, .{ .builtin = false, .broken = true } }) |arm| {
+        const p = try a.create(f5t_k.Case);
+        errdefer a.destroy(p);
+        p.* = try f5t_k.Case.init(a, device, queue, arm.builtin, arm.broken);
+        var kern = p.kernel();
+        if (arm.broken) kern.control = .shapes;
+        try @import("contract").register(a, &f5t_list, &kernels, p, kern);
     }
     for (std.enums.values(@import("metal_pair_controls.zig").Mutation)) |m| {
         for (pair_k.all) |w| {
