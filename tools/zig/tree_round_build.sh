@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-: "${ZIG:?set ZIG to the installed pinned 0.17.0 compiler}"
-[ "$($ZIG version)" = "0.17.0" ]
+: "${ZIG:?set ZIG to the installed pinned 0.17.1 compiler}"
+[ "$($ZIG version)" = "0.17.1" ]
 tree_round_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$tree_round_root"
 tree_round_sdk=$(xcrun --sdk macosx --show-sdk-path)

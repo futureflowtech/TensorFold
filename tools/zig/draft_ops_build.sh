@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-: "${ZIG:?set ZIG to the installed pinned 0.17.0 compiler}"
-[ "$($ZIG version)" = "0.17.0" ]
+: "${ZIG:?set ZIG to the installed pinned 0.17.1 compiler}"
+[ "$($ZIG version)" = "0.17.1" ]
 draft_ops_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$draft_ops_root"
 draft_ops_sdk=$(xcrun --sdk macosx --show-sdk-path)

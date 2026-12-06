@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-: "${ZIG:?set ZIG to the installed pinned 0.17.0 compiler}"
-[ "$($ZIG version)" = "0.17.0" ]
+: "${ZIG:?set ZIG to the installed pinned 0.17.1 compiler}"
+[ "$($ZIG version)" = "0.17.1" ]
 bf16_topk_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$bf16_topk_root"
 bf16_topk_sdk=$(xcrun --sdk macosx --show-sdk-path)
