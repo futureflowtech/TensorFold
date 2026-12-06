@@ -138,7 +138,7 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
         }
     }
     const ram = mtl.ResidencySet.totalRam() orelse return error.KimiUnknownMemoryBudget;
-    const limit = ram / 100 * mtl.ResidencySet.share_percent;
+    const limit = @min(ram -| mtl.ResidencySet.margin, ram / 100 * 95);
     // This conservative scratch allowance is checked against the actual allocations before the server starts.
     const fixed = 4 * GiB + family.snapshot.bound(&c, @intCast(capacity), family.backend.window) * streams;
     try budget(a, weight.source + bank_bytes + weight.prepared + fixed + cache, limit, problem);

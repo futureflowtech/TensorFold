@@ -183,6 +183,12 @@ pub fn layer(c: *const Config, i: u32, src: store.Source, device: mtl.Device, gp
         errdefer ub.refs.deinit();
         const db = try bankRefs(device, down, c.experts);
         errdefer db.refs.deinit();
+        const gp = gb.bank.parsed;
+        const up_ = ub.bank.parsed;
+        const dp = db.bank.parsed;
+        if (gp.m != up_.m or gp.d != up_.d or dp.m != gp.d or dp.d != gp.m) return error.F5tBankGeometry;
+        if (gp.unit_words != up_.unit_words or gp.unit_words != dp.unit_words) return error.F5tBankGeometry;
+        if (!std.mem.eql(u32, gp.masks, up_.masks) or !std.mem.eql(u32, gp.masks, dp.masks)) return error.F5tBankGeometry;
         m.f5t = .{ .gate = gb, .up = ub, .down = db };
     } else for (first..last) |e| {
         specs.clearRetainingCapacity();
