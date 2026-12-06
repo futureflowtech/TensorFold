@@ -30,6 +30,8 @@ pub const qwen27_paged = @import("qwen27/paged.zig");
 pub const qwen27_dspine = @embedFile("qwen27/dspine.metal");
 
 pub const qwen35 = @import("qwen3_5/kernels.zig");
+pub const kimi_f5t = @embedFile("kimi/f5t.metal");
+pub const kimi_common = @embedFile("kimi/kimi_common.h");
 pub const qwen35_layout = @embedFile("qwen3_5/layout.metal");
 pub const qwen35_fused = @embedFile("qwen3_5/fused.metal");
 /// The core KV pool's page address (core/metal_kv_pages.zig checks its page size).

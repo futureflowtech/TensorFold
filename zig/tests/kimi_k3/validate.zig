@@ -171,7 +171,12 @@ pub fn main(init: std.process.Init) !void {
     if (f5t) {
         for (0..cfg.layers) |li| {
             if (!cfg.isMoe(@intCast(li))) continue;
-            for ([_][]const u8{ "gate", "up", "down" }) |kind| {
+            var parsed: [3]?k3.f5t.Bank = .{ null, null, null };
+            defer for (parsed) |bank| if (bank) |b| {
+                if (b.masks.len != 0) std.heap.page_allocator.free(b.masks);
+                std.heap.page_allocator.free(b.entries);
+            };
+            for ([_][]const u8{ "gate", "up", "down" }, 0..) |kind, ki| {
                 const m: u32 = if (std.mem.eql(u8, kind, "down")) cfg.latent else cfg.moe_inter;
                 const d: u32 = if (std.mem.eql(u8, kind, "down")) cfg.moe_inter else cfg.latent;
                 const path = try std.fmt.allocPrint(a, "{s}/f5t/blk.{d}.ffn_{s}_exps.f5vb", .{ dir, li, kind });
@@ -191,8 +196,7 @@ pub fn main(init: std.process.Init) !void {
                     r.bad("malformed bank {s}", .{path});
                     continue;
                 };
-                defer std.heap.page_allocator.free(bank.entries);
-                defer if (bank.masks.len != 0) std.heap.page_allocator.free(bank.masks);
+                parsed[ki] = bank;
                 for (bank.entries) |e| {
                     if (e.off == 0) {
                         r.bad("missing record in {s}", .{path});
@@ -204,6 +208,9 @@ pub fn main(init: std.process.Init) !void {
                     };
                     if (rec.m() > m or rec.d() > d or rec.d() > 3584) r.bad("bad geometry in {s}", .{path});
                 }
+            }
+            if (parsed[0] != null and parsed[1] != null and parsed[2] != null) {
+                if (!k3.f5t.banksCompatible(parsed[0].?, parsed[1].?, parsed[2].?)) r.bad("incompatible expert banks in layer {d}", .{li});
             }
         }
     }

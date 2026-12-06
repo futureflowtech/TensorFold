@@ -85,6 +85,7 @@ fn resolve(a: std.mem.Allocator, device: mtl.Device, d: limits.MetalLaunch, comp
     var text: []const u8 = undefined;
     var head: []const u8 = "";
     var frags = false;
+<<<<<<< HEAD
     if (std.mem.startsWith(u8, d.name, "dory ")) {
         if (std.mem.startsWith(u8, d.name, "dory exl3_m3_4sg ")) {
             if (!assemble) return undefined;
@@ -115,6 +116,13 @@ fn resolve(a: std.mem.Allocator, device: mtl.Device, d: limits.MetalLaunch, comp
             return .{ .decl = d, .function = fun, .here = body, .pre_m5 = "" };
         }
         return error.UnknownLaunch;
+    }
+    if (std.mem.startsWith(u8, d.name, "kimi f5t ")) {
+        if (!assemble) return undefined;
+        const symbol = if (std.mem.indexOf(u8, d.name, " up ") != null) "k3_f5t_up" else if (std.mem.indexOf(u8, d.name, " down ") != null) "k3_f5t_down" else "k3_f5t_expert";
+        const kimi = try std.mem.replaceOwned(u8, a, sources.kimi_f5t, "#include \"kimi_common.h\"", "");
+        const body = try std.mem.concat(a, u8, &.{ sources.kimi_common, "\n", kimi });
+        return .{ .decl = d, .function = symbol, .here = body, .pre_m5 = body };
     }
     if (std.mem.startsWith(u8, d.name, "qwen3 heads ")) {
         if (!assemble) return undefined;

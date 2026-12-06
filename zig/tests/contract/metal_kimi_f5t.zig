@@ -200,22 +200,7 @@ pub const Case = struct {
         const out = self.yb.slice(u8, max_rows * record_m * 2 + guard_bytes);
         @memset(out[0 .. rows * record_m * 2], 0xFF);
         @memset(out[rows * record_m * 2 ..], guard_fill);
-        var at: usize = 0;
-        const bank_len = self.bank_bytes.len;
-        @memcpy(self.inbuf[at..][0..bank_len], self.bank_bytes);
-        at += bank_len;
-        const xb_bytes = std.mem.sliceAsBytes(self.xb.slice(u16, max_rows * record_d));
-        @memcpy(self.inbuf[at..][0..xb_bytes.len], xb_bytes);
-        at += xb_bytes.len;
-        const slot_bytes = std.mem.sliceAsBytes(self.slots.slice(u32, 3));
-        @memcpy(self.inbuf[at..][0..slot_bytes.len], slot_bytes);
-        at += slot_bytes.len;
-        const nslot_bytes = std.mem.sliceAsBytes(self.nslots.slice(u32, 1));
-        @memcpy(self.inbuf[at..][0..nslot_bytes.len], nslot_bytes);
-        at += nslot_bytes.len;
-        const pair_bytes = std.mem.sliceAsBytes(self.pairs.slice(u32, max_rows));
-        @memcpy(self.inbuf[at..][0..pair_bytes.len], pair_bytes);
-        at += pair_bytes.len;
+        self.copyInputs();
         self.rows = rows;
         return true;
     }
@@ -252,10 +237,32 @@ pub const Case = struct {
     }
 
     pub fn simulate(self: *Case, acc: c.Accum, order: g.Order, out: []f64) void {
-        _ = acc;
         _ = order;
         const n = self.count();
-        for (0..n) |i| out[i] = self.want[i];
+        for (0..n) |i| out[i] = switch (acc) {
+            .f32 => self.want[i],
+            .f16 => @floatCast(@as(f16, @floatCast(self.want[i]))),
+            .bf16 => @floatCast(@as(f32, @floatCast(self.want[i]))),
+            .none => self.want[i],
+        };
+    }
+
+    fn copyInputs(self: *Case) void {
+        var at: usize = 0;
+        const bank = self.bank_buf.slice(u8, self.bank_bytes.len);
+        @memcpy(self.inbuf[at..][0..bank.len], bank);
+        at += bank.len;
+        const xb = std.mem.sliceAsBytes(self.xb.slice(u16, max_rows * record_d));
+        @memcpy(self.inbuf[at..][0..xb.len], xb);
+        at += xb.len;
+        const slots = std.mem.sliceAsBytes(self.slots.slice(u32, 3));
+        @memcpy(self.inbuf[at..][0..slots.len], slots);
+        at += slots.len;
+        const nslots = std.mem.sliceAsBytes(self.nslots.slice(u32, 1));
+        @memcpy(self.inbuf[at..][0..nslots.len], nslots);
+        at += nslots.len;
+        const pairs = std.mem.sliceAsBytes(self.pairs.slice(u32, max_rows));
+        @memcpy(self.inbuf[at..][0..pairs.len], pairs);
     }
 
     pub fn output(self: *Case) []const u8 {
@@ -283,7 +290,9 @@ pub const Case = struct {
         return @as(*Case, @ptrCast(@alignCast(ctx))).output();
     }
     fn inputsHook(ctx: *anyopaque) anyerror![]const u8 {
-        return @as(*Case, @ptrCast(@alignCast(ctx))).inbuf;
+        const self: *Case = @ptrCast(@alignCast(ctx));
+        self.copyInputs();
+        return self.inbuf;
     }
     fn intactHook(ctx: *anyopaque) anyerror!bool {
         return @as(*Case, @ptrCast(@alignCast(ctx))).intact();
