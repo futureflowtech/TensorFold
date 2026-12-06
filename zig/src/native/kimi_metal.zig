@@ -131,8 +131,8 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
         for (0..c.layers) |li| {
             if (!c.isMoe(@intCast(li))) continue;
             for ([_][]const u8{ "gate", "up", "down" }) |kind| {
-        const path = try std.fmt.allocPrint(a, "{s}/f5t/blk.{d}.ffn_{s}_exps.f5vb", .{ o.dir, li, kind });
-        defer a.free(path);
+                const path = try std.fmt.allocPrint(a, "{s}/f5t/blk.{d}.ffn_{s}_exps.f5vb", .{ o.dir, li, kind });
+                defer a.free(path);
                 bank_bytes += (try std.Io.Dir.cwd().statFile(io, path, .{})).size;
             }
         }

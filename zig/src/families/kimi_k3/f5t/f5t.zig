@@ -210,7 +210,7 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
         mix = sliceF32(bytes, h.off_mix, 49);
     }
     const scale = sliceF32(bytes, h.off_scale, h.d);
-    const signs = bytes[h.off_signs..][0..(@as(usize, h.d) + 7) / 8];
+    const signs = bytes[h.off_signs..][0 .. (@as(usize, h.d) + 7) / 8];
 
     var sections: [max_sections]SectionView = undefined;
     var q: u32 = 0;
@@ -243,7 +243,7 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
         if (builtin and h.L != 10) return Error.BadTable;
         const tab = if (builtin) blk: {
             if (s.cls > 6 or s.V != tvm10_v[s.cls] or s.B != tvm10_b[s.cls]) return Error.BadTable;
-            break :blk tvm10_table[@intCast(tvm10_off[s.cls])..][0..(@as(usize, 1) << @intCast(h.L)) * s.V];
+            break :blk tvm10_table[@intCast(tvm10_off[s.cls])..][0 .. (@as(usize, 1) << @intCast(h.L)) * s.V];
         } else blk: {
             if (!inRange(s.off_table, (@as(usize, 1) << @intCast(h.L)) * s.V * 4, h.used)) return Error.BadSection;
             break :blk sliceF32(bytes, s.off_table, (@as(usize, 1) << @intCast(h.L)) * s.V);

@@ -83,13 +83,12 @@ pub const Scratch = struct {
             .{ "tw", P * 4 },                                                     .{ "slots", c.experts * 3 * 4 },
             .{ "nslots", 16 },                                                    .{ "pairs", P * 4 },
             .{ "where", P * 4 },                                                  .{ "pairid", P * 4 },
-            .{ "lat", R * c.latent * 2 },
-            .{ "act", P * c.moe_inter * 2 },                                      .{ "xout", P * c.latent * 2 },
-            .{ "ysum", R * c.latent * 2 },                                        .{ "ynorm", R * c.latent * 2 },
-            .{ "up", R * H * 2 },                                                 .{ "sact", R * c.shared_inter * 2 },
-            .{ "sh", R * H * 2 },                                                 .{ "dact", R * c.dense_inter * 2 },
-            .{ "logits", R * c.vocab * 2 },                                       .{ "tokens", R * 4 },
-            .{ "part", kernels.partFloats(rows_max) * 4 },
+            .{ "lat", R * c.latent * 2 },                                         .{ "act", P * c.moe_inter * 2 },
+            .{ "xout", P * c.latent * 2 },                                        .{ "ysum", R * c.latent * 2 },
+            .{ "ynorm", R * c.latent * 2 },                                       .{ "up", R * H * 2 },
+            .{ "sact", R * c.shared_inter * 2 },                                  .{ "sh", R * H * 2 },
+            .{ "dact", R * c.dense_inter * 2 },                                   .{ "logits", R * c.vocab * 2 },
+            .{ "tokens", R * 4 },                                                 .{ "part", kernels.partFloats(rows_max) * 4 },
         };
         const opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
         inline for (sizes) |b| @field(s, b[0]) = try device.buffer(@max(b[1], 16), opts);
