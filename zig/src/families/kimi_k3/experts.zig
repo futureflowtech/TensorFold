@@ -63,5 +63,5 @@ pub fn f5tRun(k: *const kernels.Kernels, c: *const Config, f: *const weights.F5t
     down.M = c.latent;
     k.f5tDown(e, .{ .buf = f.down.bank.buf }, .{ .buf = f.down.refs }, .{ .buf = f.down.bank.tvm }, sc.ref("act"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("xout"), max_slots, down);
     const per = c.experts / 8;
-    k.combine(e, sc.ref("xout"), sc.ref("pairid"), sc.ref("tw"), sc.ref("ysum"), sc.ref("tids"), sc.rows, false, per, 0, per, .{ .K = c.latent, .N = c.latent, .topk = c.topk, .rows_max = sc.rows, .beta = c.situ_beta, .lin = c.situ_linear });
+    k.combine(e, sc.ref("xout"), sc.ref("pairid"), sc.ref("tw"), sc.ref("ysum"), sc.ref("tids"), sc.rows, false, per, 0, 8, .{ .K = c.latent, .N = c.latent, .topk = c.topk, .rows_max = sc.rows, .beta = c.situ_beta, .lin = c.situ_linear });
 }

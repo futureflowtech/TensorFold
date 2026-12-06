@@ -111,8 +111,13 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
     defer a.free(config_path);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, config_path, a, .limited(16 << 20));
     defer a.free(bytes);
-    const c = try family.config.parse(gpa, bytes);
+    var c = try family.config.parse(gpa, bytes);
     try family.graph.nativeShape(c);
+    if (std.Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ o.dir, "f5t" }), .{})) |d| {
+        var dir = d;
+        dir.close(io);
+        c.f5t = true;
+    } else |_| {}
     const capacity: i64 = o.context orelse if (c.dsa != null) 2047 else 4096;
     if (capacity < 1 or capacity > 65536 or (c.dsa != null and capacity > 2047)) {
         problem.* = if (c.dsa != null) family.config.dsa_config.limit_message else "Kimi: --context must be 1 through 65536";
@@ -121,11 +126,17 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
     const streams = requestedLanes(o);
     const cache: u64 = if (o.prompt_cache_gib) |g| @intFromFloat(g * GiB) else GiB;
     const weight = try family.graph.weightBytes(gpa, c);
+    var bank_bytes: u64 = 0;
+    if (c.f5t) for (0..c.layers) |li| for ([_][]const u8{ "gate", "up", "down" }) |kind| {
+        const path = try std.fmt.allocPrint(a, "{s}/f5t/blk.{d}.ffn_{s}_exps.f5vb", .{ o.dir, li, kind });
+        defer a.free(path);
+        bank_bytes += (try std.Io.Dir.cwd().statFile(io, path, .{})).size;
+    };
     const ram = mtl.ResidencySet.totalRam() orelse return error.KimiUnknownMemoryBudget;
     const limit = ram / 100 * mtl.ResidencySet.share_percent;
     // This conservative scratch allowance is checked against the actual allocations before the server starts.
     const fixed = 4 * GiB + family.snapshot.bound(&c, @intCast(capacity), family.backend.window) * streams;
-    try budget(a, weight.source + weight.prepared + fixed + cache, limit, problem);
+    try budget(a, weight.source + bank_bytes + weight.prepared + fixed + cache, limit, problem);
     const h = try gpa.create(Host);
     h.* = .{ .a = gpa };
     errdefer Host.close(h);
@@ -134,7 +145,7 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
     h.gpu = try Gpu.init();
     const gpu = &h.gpu.?;
     h.shards = try family.shards.Shards.open(gpa, io, gpu.device, o.dir);
-    var physical: u64 = 0;
+    var physical: u64 = bank_bytes;
     for (h.shards.?.files.items) |file| physical += (try std.Io.Dir.cwd().statFile(io, file.path, .{})).size;
     const working_limit = @min(limit, gpu.device.maxWorkingSet());
     try budget(a, @max(weight.source, physical) + weight.prepared + fixed + cache, working_limit, problem);

@@ -171,14 +171,19 @@ pub fn layer(c: *const Config, i: u32, src: store.Source, device: mtl.Device, gp
     @memset(table, std.mem.zeroes(kernels.ExpertPtrs));
     m.f5t = null;
     if (src.bankFn != null) {
-        const gate = (try src.f5t(i, .gate, device)) orelse return error.MissingF5tBank;
-        const up = (try src.f5t(i, .up, device)) orelse return error.MissingF5tBank;
-        const down = (try src.f5t(i, .down, device)) orelse return error.MissingF5tBank;
-        m.f5t = .{
-            .gate = try bankRefs(device, gate, c.experts),
-            .up = try bankRefs(device, up, c.experts),
-            .down = try bankRefs(device, down, c.experts),
-        };
+        var gate = (try src.f5t(i, .gate, device)) orelse return error.MissingF5tBank;
+        errdefer gate.deinit();
+        var up = (try src.f5t(i, .up, device)) orelse return error.MissingF5tBank;
+        errdefer up.deinit();
+        var down = (try src.f5t(i, .down, device)) orelse return error.MissingF5tBank;
+        errdefer down.deinit();
+        const gb = try bankRefs(device, gate, c.experts);
+        errdefer gb.refs.deinit();
+        const ub = try bankRefs(device, up, c.experts);
+        errdefer ub.refs.deinit();
+        const db = try bankRefs(device, down, c.experts);
+        errdefer db.refs.deinit();
+        m.f5t = .{ .gate = gb, .up = ub, .down = db };
     } else for (first..last) |e| {
         specs.clearRetainingCapacity();
         try expertSpecs(c, i, @intCast(e), a, &specs);

@@ -40,12 +40,12 @@ LAYER = {
     "ssm_f_a.weight": ("self_attn.f_a_proj.weight", "bf16"),
     "ssm_f_b.weight": ("self_attn.f_b_proj.weight", "bf16"),
     "ssm_beta.weight": ("self_attn.b_proj.weight", "bf16"),
-    "ssm_conv1d_q.weight": ("self_attn.q_conv1d.weight", "bf16"),
-    "ssm_conv1d_k.weight": ("self_attn.k_conv1d.weight", "bf16"),
-    "ssm_conv1d_v.weight": ("self_attn.v_conv1d.weight", "bf16"),
-    "ssm_a": ("self_attn.A_log", "bf16"),
-    "ssm_dt.bias": ("self_attn.dt_bias", "bf16"),
-    "ssm_norm.weight": ("self_attn.o_norm.weight", "bf16"),
+    "ssm_conv1d_q.weight": ("self_attn.q_conv1d.weight", "f32"),
+    "ssm_conv1d_k.weight": ("self_attn.k_conv1d.weight", "f32"),
+    "ssm_conv1d_v.weight": ("self_attn.v_conv1d.weight", "f32"),
+    "ssm_a": ("self_attn.A_log", "f32"),
+    "ssm_dt.bias": ("self_attn.dt_bias", "f32"),
+    "ssm_norm.weight": ("self_attn.o_norm.weight", "f32"),
     "attn_q_a.weight": ("self_attn.q_a_proj.weight", "bf16"),
     "attn_q_a_norm.weight": ("self_attn.q_a_layernorm.weight", "bf16"),
     "attn_q_b.weight": ("self_attn.q_b_proj.weight", "bf16"),
@@ -61,7 +61,7 @@ LAYER = {
     "ffn_up.weight": ("mlp.up_proj.weight", "bf16"),
     "ffn_down.weight": ("mlp.down_proj.weight", "bf16"),
     "ffn_gate_inp.weight": ("block_sparse_moe.gate.weight", "bf16"),
-    "exp_probs_b.bias": ("block_sparse_moe.gate.e_score_correction_bias", "bf16"),
+    "exp_probs_b.bias": ("block_sparse_moe.gate.e_score_correction_bias", "f32"),
     "ffn_routed_down.weight": ("block_sparse_moe.routed_expert_down_proj.weight", "bf16"),
     "ffn_routed_up.weight": ("block_sparse_moe.routed_expert_up_proj.weight", "bf16"),
     "ffn_routed_norm.weight": ("block_sparse_moe.routed_expert_norm.weight", "bf16"),
@@ -224,8 +224,12 @@ def plan(g: GGUF) -> list[tuple[str, str, str]]:
         if m:
             n = m.group(1)
             v = f"blk.{n}.attn_v_b.weight"
-            if v in g.tensors:
-                out.append((f"layers.{n}.self_attn.kv_b_proj.weight", "kv_b", f"{gname}|{v}"))
+            if v not in g.tensors:
+                raise SystemExit(f"{gname} has no {v}")
+            out.append((f"layers.{n}.self_attn.kv_b_proj.weight", "kv_b", f"{gname}|{v}"))
+        m = re.match(r"blk\.(\d+)\.attn_v_b\.weight$", gname)
+        if m and f"blk.{m.group(1)}.attn_k_b.weight" not in g.tensors:
+            raise SystemExit(f"{gname} has no blk.{m.group(1)}.attn_k_b.weight")
     if "output_norm.weight" in g.tensors:
         out.append(("output_attn_res_norm.weight", "bf16", "output_norm.weight"))
     return out
@@ -250,10 +254,10 @@ class Writer:
     def __init__(self, out: Path) -> None:
         self.out, self.pending, self.size, self.total, self.n, self.index = out, [], 0, 0, 0, {}
 
-    def add(self, name: str, shape: tuple, data: bytes) -> None:
+    def add(self, name: str, shape: tuple, data: bytes, dtype: str = "BF16") -> None:
         if self.size and self.size + len(data) > SHARD_BYTES:
             self.flush()
-        self.pending.append((name, tuple(int(s) for s in shape), data))
+        self.pending.append((name, tuple(int(s) for s in shape), data, dtype))
         self.size += len(data)
         self.total += len(data)
 
@@ -263,8 +267,8 @@ class Writer:
         self.n += 1
         fname = f"model-{self.n:05d}.safetensors"
         header, off = {}, 0
-        for name, shape, data in self.pending:
-            header[name] = {"dtype": "BF16", "shape": list(shape), "data_offsets": [off, off + len(data)]}
+        for name, shape, data, dtype in self.pending:
+            header[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [off, off + len(data)]}
             off += len(data)
         header["__metadata__"] = {"format": "mlx"}
         hb = json.dumps(header, separators=(",", ":")).encode()
@@ -272,7 +276,7 @@ class Writer:
         with open(self.out / (fname + ".part"), "wb") as f:
             f.write(len(hb).to_bytes(8, "little"))
             f.write(hb)
-            for _, _, data in self.pending:
+            for _, _, data, _ in self.pending:
                 f.write(data)
         os.replace(self.out / (fname + ".part"), self.out / fname)
         self.index.update({p[0]: fname for p in self.pending})
@@ -306,7 +310,9 @@ def convert(g: GGUF, out: Path) -> Writer:
             a = values(g, src)
             if op == "row":
                 a = a.reshape(1, -1)
-        w.add(hf_name(target), a.shape, bf16(a).tobytes())
+        w.add(hf_name(target), a.shape,
+              a.astype("<f4").tobytes() if op == "f32" else bf16(a).tobytes(),
+              "F32" if op == "f32" else "BF16")
     w.flush()
     (out / "model.safetensors.index.json").write_text(
         json.dumps({"metadata": {"total_size": w.total}, "weight_map": w.index}, separators=(",", ":"))

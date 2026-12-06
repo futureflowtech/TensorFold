@@ -168,6 +168,37 @@ pub fn main(init: std.process.Init) !void {
         f5t = true;
     } else |_| {}
     cfg.f5t = f5t;
+    if (f5t) {
+        for (0..cfg.layers) |li| {
+        if (!cfg.isMoe(@intCast(li))) continue;
+        for ([_][]const u8{ "gate", "up", "down" }) |kind| {
+            const m: u32 = if (std.mem.eql(u8, kind, "down")) cfg.latent else cfg.moe_inter;
+            const d: u32 = if (std.mem.eql(u8, kind, "down")) cfg.moe_inter else cfg.latent;
+            const path = try std.fmt.allocPrint(a, "{s}/f5t/blk.{d}.ffn_{s}_exps.f5vb", .{ dir, li, kind });
+            const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch {
+                r.bad("missing bank {s}", .{path});
+                continue;
+            };
+            defer file.close(io);
+            const len = (try file.stat(io)).size;
+            const map = try std.posix.mmap(null, (len + std.heap.page_size_min - 1) & ~(std.heap.page_size_min - 1), .{ .READ = true }, .{ .TYPE = .PRIVATE }, file.handle, 0);
+            defer std.posix.munmap(map);
+            const bank = k3.f5t.parseBank(map[0..len], cfg.experts, m, d) catch {
+                r.bad("malformed bank {s}", .{path});
+                continue;
+            };
+            defer std.heap.page_allocator.free(bank.entries);
+            defer if (bank.masks.len != 0) std.heap.page_allocator.free(bank.masks);
+            for (bank.entries) |e| if (e.off != 0) {
+                const rec = k3.f5t.viewRecord(map[@intCast(e.off)..][0..e.len], e.m, e.d) catch {
+                    r.bad("malformed record in {s}", .{path});
+                    continue;
+                };
+                if (rec.m() > m or rec.d() > d or rec.d() > 3584) r.bad("bad geometry in {s}", .{path});
+            };
+        }
+        }
+    }
     const want = k3.config.Config{};
     inline for (@typeInfo(k3.config.Config).@"struct".field_names) |f| {
         if (!std.mem.eql(u8, f, "dsa") and !std.mem.eql(u8, f, "f5t") and !std.meta.eql(@field(cfg, f), @field(want, f)))
