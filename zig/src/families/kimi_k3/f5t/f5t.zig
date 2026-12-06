@@ -430,9 +430,16 @@ pub fn matvecMag(r: Record, x: []const f32, out: []f32, rot: []f32, tmp: []f32) 
 /// The frozen TVM10 table, 18,432 floats in class order.
 /// The three projections of a compacted expert agree on shape and kept units.
 pub fn banksCompatible(gate: Bank, up: Bank, down: Bank) bool {
-    return gate.m == up.m and gate.d == up.d and down.m == gate.d and down.d == gate.m and
-        gate.unit_words == up.unit_words and gate.unit_words == down.unit_words and
-        std.mem.eql(u32, gate.masks, up.masks) and std.mem.eql(u32, gate.masks, down.masks);
+    if (gate.m != up.m or gate.d != up.d or down.m != gate.d or down.d != gate.m) return false;
+    if (gate.unit_words != up.unit_words or gate.unit_words != down.unit_words) return false;
+    if (!std.mem.eql(u32, gate.masks, up.masks) or !std.mem.eql(u32, gate.masks, down.masks)) return false;
+    for (0..gate.n) |e| {
+        const g = gate.entries[e];
+        const u = up.entries[e];
+        const d = down.entries[e];
+        if (g.m != u.m or g.d != u.d or d.m != g.d or d.d != g.m) return false;
+    }
+    return true;
 }
 
 pub fn table() []const f32 {

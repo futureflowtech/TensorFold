@@ -353,6 +353,8 @@ def main() -> int:
     if a.out is None:
         ap.error("OUT is required without --check")
     a.out.mkdir(parents=True, exist_ok=True)
+    if not a.config and not (a.out / "config.json").is_file():
+        ap.error("--config is required unless OUT already has config.json")
     convert(g, a.out)
     if a.config:
         (a.out / "config.json").write_bytes(a.config.read_bytes())
