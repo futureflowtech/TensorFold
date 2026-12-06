@@ -81,6 +81,7 @@ pub const Kernels = struct {
     fill_f32: mtl.Pipeline,
     fill_u8: mtl.Pipeline,
     fp4_dequant: mtl.Pipeline,
+    f5t_expert: mtl.Pipeline,
     mma_peak: mtl.Pipeline,
 
     pub fn init(device: mtl.Device, lib: mtl.Library) !Kernels {
@@ -254,6 +255,16 @@ pub const Kernels = struct {
         e.setValue(a, 5);
         e.setValue([3]u32{ per_group, group0, ngroups }, 6);
         e.dispatchThreads(mtl.Size.of(a.N, rows_n, 1), mtl.Size.of(256, 1, 1));
+    }
+
+    /// One F5T1 expert: y = W x for the record at `rec`; `tvm` is the frozen TVM10 table.
+    pub fn f5tExpert(k: *const Kernels, e: mtl.ComputeEncoder, rec: Ref, x: Ref, y: Ref, tvm: Ref, threads: u32) void {
+        e.setPipeline(k.f5t_expert);
+        e.setBuffer(rec.buf, rec.off, 0);
+        e.setBuffer(x.buf, x.off, 1);
+        e.setBuffer(y.buf, y.off, 2);
+        e.setBuffer(tvm.buf, tvm.off, 3);
+        e.dispatchGroups(mtl.Size.of(1, 1, 1), mtl.Size.of(threads, 1, 1));
     }
 
     /// KDA over a round: a threadgroup per (local head, segment), rows in order inside.

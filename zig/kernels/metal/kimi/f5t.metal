@@ -1,0 +1,111 @@
+// F5T1 expert decode: one threadgroup per expert. The record is self-describing; the gauge is rotated once.
+#include "kimi_common.h"
+
+struct f5t_header {
+  uint magic, version, m, d, L, block, nsec, flags, used, scale, signs, mix, sections, rsv[3];
+};
+
+struct f5t_section {
+  uint cls, V, B, k, cols, path, seed, table;
+};
+
+constant uint F5T_MAX_D = 3584;
+constant uint tvm_off[7] = { 0, 0, 4096, 8192, 12288, 14336, 16384 };
+
+static inline uint f5t_seed(device const uchar* p, uint idx, uint w) {
+  if (w == 0) return 0;
+  const uint bit = idx * w;
+  const uint off = bit & 7;
+  const uint w0 = p[bit >> 3];
+  const uint w1 = off + w > 8 ? p[(bit >> 3) + 1] : 0;
+  const uint w2 = off + w > 16 ? p[(bit >> 3) + 2] : 0;
+  return ((w0 << 16) | (w1 << 8) | w2) >> (24 - off - w);
+}
+
+static inline uint f5t_state(const thread uint* w, uint l, uint B, uint L) {
+  const uint end = (l + 1) * B;
+  const uint wi = (end - 1) >> 5;
+  const uint sh = end - 32 * wi;
+  const ulong cat = (ulong(w[wi]) << 32) | w[wi + 1];
+  return uint((cat >> (32 - sh)) & ((1ul << L) - 1));
+}
+
+kernel void k3_f5t_expert(device const uchar* rec [[buffer(0)]],
+                          device const float* x [[buffer(1)]],
+                          device float* y [[buffer(2)]],
+                          device const float* tvm [[buffer(3)]],
+                          uint t [[thread_index_in_threadgroup]],
+                          uint nt [[threads_per_threadgroup]]) {
+  const device f5t_header& h = *(device const f5t_header*)rec;
+  if (h.magic != 0x31543546u || h.version < 1 || h.version > 3 || h.d > F5T_MAX_D) {
+    for (uint i = t; i < h.m; i += nt) y[i] = 0.0f;
+    return;
+  }
+  threadgroup float work[F5T_MAX_D];
+  threadgroup float tmp[F5T_MAX_D];
+  const uint d = h.d;
+  for (uint i = t; i < d; i += nt) {
+    const bool neg = (rec[h.signs + (i >> 3)] >> (7 - (i & 7))) & 1;
+    tmp[i] = neg ? -x[i] : x[i];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint q = (h.flags & 1u) ? d / (d & -d) : 1u;
+  const uint width = d / q;
+  const float norm = 1.0f / sqrt(float(width));
+  for (uint stride = 1; stride < width; stride *= 2) {
+    for (uint i = t; i < d / 2; i += nt) {
+      const uint lo = 2 * (i & -stride) + (i & (stride - 1));
+      const float a = tmp[lo];
+      const float b = tmp[lo + stride];
+      tmp[lo] = a + b;
+      tmp[lo + stride] = a - b;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  const device float* mix = (device const float*)(rec + h.mix);
+  for (uint i = t; i < width; i += nt) {
+    float n[7];
+    for (uint j = 0; j < q; ++j) n[j] = tmp[j * width + i] * norm;
+    for (uint k = 0; k < q; ++k) {
+      float v = n[0];
+      if (q > 1) {
+        v = 0.0f;
+        for (uint j = 0; j < q; ++j) v = fma(mix[k * q + j], n[j], v);
+      }
+      work[k * width + i] = v;
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
+  const device float* scale = (device const float*)(rec + h.scale);
+  const float gain = (h.flags & 4u) ? as_type<float>(h.rsv[0]) : 1.0f;
+  const uint L = h.L, block = h.block, m = h.m;
+  for (uint row = t; row < m; row += nt) {
+    float acc = 0.0f;
+    for (uint qq = 0; qq < h.nsec; ++qq) {
+      const device f5t_section& s = sec[qq];
+      if (s.k > d || ((h.version == 3 && (h.flags & 128u)) && s.cls > 6)) continue;
+      const uint np = m / (32 * s.V);
+      const uint pk = row / (32 * s.V);
+      if (pk >= np) continue;
+      const uint lane = (row % (32 * s.V)) / s.V;
+      const uint comp = row % s.V;
+      const uint start = (pk * 32 * s.V) % block == 0;
+      const device uint* path = (device const uint*)(rec + s.path);
+      const device uchar* seed = rec + s.seed;
+      const device float* table = (h.version == 3 && (h.flags & 128u))
+          ? tvm + tvm_off[s.cls]
+          : (device const float*)(rec + s.table);
+      for (uint j = 0; j < s.k; ++j) {
+        uint w[9];
+        w[0] = start ? f5t_seed(seed, (pk * 32 * s.V / block) * s.k + j, L - s.B)
+                     : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
+        for (uint z = 0; z < s.B; ++z) w[z + 1] = path[pk * s.k * s.B + j * s.B + z];
+        const uint col = *(device const uint*)(rec + s.cols + 4 * j);
+        const float xv = work[col] * (scale[col] * gain);
+        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], xv, acc);
+      }
+    }
+    y[row] = acc;
+  }
+}
