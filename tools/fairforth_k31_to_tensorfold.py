@@ -280,6 +280,12 @@ class Writer:
         self.pending, self.size = [], 0
 
 
+def hf_name(target: str) -> str:
+    """The name the Kimi checkpoint index and safetensors headers use."""
+    prefix = "language_model." if target == "lm_head.weight" else "language_model.model."
+    return prefix + target
+
+
 def convert(g: GGUF, out: Path) -> Writer:
     w = Writer(out)
     (out / "f5t").mkdir(parents=True, exist_ok=True)
@@ -300,7 +306,7 @@ def convert(g: GGUF, out: Path) -> Writer:
             a = values(g, src)
             if op == "row":
                 a = a.reshape(1, -1)
-        w.add(target, a.shape, bf16(a).tobytes())
+        w.add(hf_name(target), a.shape, bf16(a).tobytes())
     w.flush()
     (out / "model.safetensors.index.json").write_text(
         json.dumps({"metadata": {"total_size": w.total}, "weight_map": w.index}, separators=(",", ":"))

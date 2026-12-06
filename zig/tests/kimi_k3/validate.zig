@@ -86,7 +86,7 @@ fn specs(a: std.mem.Allocator, cfg: *const k3.config.Config, c: ckpt.Checkpoint,
         const i: u32 = @intCast(li);
         if (i == cfg.layers) try k3.weights.headSpecs(cfg, la, &list) else {
             try k3.weights.layerSpecs(cfg, i, la, &list);
-            if (cfg.isMoe(i)) for (0..cfg.experts) |e| try k3.weights.expertSpecs(cfg, i, @intCast(e), la, &list);
+            if (cfg.isMoe(i) and !cfg.f5t) for (0..cfg.experts) |e| try k3.weights.expertSpecs(cfg, i, @intCast(e), la, &list);
         }
         for (list.items) |s| {
             const full = try fullName(la, s.name);
@@ -160,10 +160,17 @@ pub fn main(init: std.process.Init) !void {
     const dir = args[1];
     var r = Report{};
     const cfg_text = try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ dir, "config.json" }), a, .limited(1 << 24));
-    const cfg = try k3.config.parse(a, cfg_text);
+    var cfg = try k3.config.parse(a, cfg_text);
+    var f5t = false;
+    if (std.Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ dir, "f5t" }), .{})) |d| {
+        var bank_dir = d;
+        bank_dir.close(io);
+        f5t = true;
+    } else |_| {}
+    cfg.f5t = f5t;
     const want = k3.config.Config{};
     inline for (@typeInfo(k3.config.Config).@"struct".field_names) |f| {
-        if (!std.mem.eql(u8, f, "dsa") and !std.meta.eql(@field(cfg, f), @field(want, f)))
+        if (!std.mem.eql(u8, f, "dsa") and !std.mem.eql(u8, f, "f5t") and !std.meta.eql(@field(cfg, f), @field(want, f)))
             r.bad("config {s} differs from the shape our kernels are built for", .{f});
     }
     const t0 = std.Io.Clock.awake.now(io);
@@ -196,7 +203,7 @@ pub fn main(init: std.process.Init) !void {
     }.f;
     std.debug.print("bytes (GB): KDA {d:.2}, MLA {d:.2}, MoE BF16 {d:.2}, dense {d:.2}, layer norms/residuals {d:.3}, embed+head+norms {d:.2}, experts {d:.2}, vision {d:.2}\n", .{ gb(g.kda), gb(g.mla), gb(g.moe), gb(g.dense), gb(g.layer_norms), gb(g.head), gb(g.experts), gb(vision) });
     const samples = if (args.len > 2) try std.fmt.parseInt(u32, args[2], 10) else 0;
-    if (samples > 0) try scales(io, a, dir, &cfg, c, &by_name, samples, &r);
+    if (samples > 0 and !cfg.f5t) try scales(io, a, dir, &cfg, c, &by_name, samples, &r);
     std.debug.print("{s}: {d} problems, {d} unread language-model tensors\n", .{ if (r.problems == 0) "PASS" else "FAIL", r.problems, extras });
     if (r.problems != 0) std.process.exit(1);
 }

@@ -109,3 +109,125 @@ kernel void k3_f5t_expert(device const uchar* rec [[buffer(0)]],
     y[row] = acc;
   }
 }
+
+// Slot passes for the resident banks: one threadgroup per active expert, every routed pair of it,
+// bf16 in and out, and rows past the record's m zeroed up to the bank's M.
+struct F5tArgs {
+  uint pairs, M, latent, moe_inter, topk;
+  float beta, lin;
+};
+
+static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat* x, device bfloat* y,
+                                   uint M, threadgroup float* work, threadgroup float* tmp,
+                                   uint t, uint nt) {
+  const device f5t_header& h = *(device const f5t_header*)rec;
+  if (h.magic != 0x31543546u || h.version < 1 || h.version > 3 || h.d > F5T_MAX_D || h.d == 0) {
+    for (uint i = t; i < M; i += nt) y[i] = bfloat(0.0f);
+    return;
+  }
+  const uint d = h.d;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint i = t; i < d; i += nt) {
+    const bool neg = (rec[h.signs + (i >> 3)] >> (7 - (i & 7))) & 1;
+    const float v = float(x[i]);
+    tmp[i] = neg ? -v : v;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint q = (h.flags & 1u) ? d / (d & -d) : 1u;
+  const uint width = d / q;
+  const float norm = 1.0f / sqrt(float(width));
+  for (uint stride = 1; stride < width; stride *= 2) {
+    for (uint i = t; i < d / 2; i += nt) {
+      const uint lo = 2 * (i & -stride) + (i & (stride - 1));
+      const float a = tmp[lo];
+      const float b = tmp[lo + stride];
+      tmp[lo] = a + b;
+      tmp[lo + stride] = a - b;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  const device float* mix = (device const float*)(rec + h.mix);
+  for (uint i = t; i < width; i += nt) {
+    float n[7];
+    for (uint j = 0; j < q; ++j) n[j] = tmp[j * width + i] * norm;
+    for (uint k = 0; k < q; ++k) {
+      float v = n[0];
+      if (q > 1) {
+        v = 0.0f;
+        for (uint j = 0; j < q; ++j) v = fma(mix[k * q + j], n[j], v);
+      }
+      work[k * width + i] = v;
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
+  const device float* scale = (device const float*)(rec + h.scale);
+  const float gain = (h.flags & 4u) ? as_type<float>(h.rsv[0]) : 1.0f;
+  const uint L = h.L, block = h.block, m = min(h.m, M);
+  for (uint row = t; row < M; row += nt) {
+    if (row >= m) { y[row] = bfloat(0.0f); continue; }
+    float acc = 0.0f;
+    for (uint qq = 0; qq < h.nsec; ++qq) {
+      const device f5t_section& s = sec[qq];
+      if (s.k > d) continue;
+      const uint np = m / (32 * s.V);
+      const uint pk = row / (32 * s.V);
+      if (pk >= np) continue;
+      const uint lane = (row % (32 * s.V)) / s.V;
+      const uint comp = row % s.V;
+      const uint start = (pk * 32 * s.V) % block == 0;
+      const device uint* path = (device const uint*)(rec + s.path);
+      const device uchar* seed = rec + s.seed;
+      const device float* table = (device const float*)(rec + s.table);
+      for (uint j = 0; j < s.k; ++j) {
+        uint w[9];
+        w[0] = start ? f5t_seed(seed, (pk * 32 * s.V / block) * s.k + j, L - s.B)
+                     : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
+        for (uint z = 0; z < s.B; ++z) w[z + 1] = path[pk * s.k * s.B + j * s.B + z];
+        const uint col = *(device const uint*)(rec + s.cols + 4 * j);
+        const float xv = work[col] * (scale[col] * gain);
+        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], xv, acc);
+      }
+    }
+    y[row] = bfloat(acc);
+  }
+}
+
+kernel void k3_f5t_up(device const uchar* bank [[buffer(0)]], device const ulong* refs [[buffer(1)]],
+                      device const bfloat* lat [[buffer(2)]], device const uint* slots [[buffer(3)]],
+                      device const uint* nslots [[buffer(4)]], device const uint* pairs [[buffer(5)]],
+                      device bfloat* out [[buffer(6)]], constant F5tArgs& a [[buffer(7)]],
+                      uint slot [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
+                      uint nt [[threads_per_threadgroup]]) {
+  if (slot >= nslots[0]) return;
+  const uint e = slots[3 * slot], first = slots[3 * slot + 1], count = slots[3 * slot + 2];
+  const device uchar* rec = bank + refs[e];
+  threadgroup float work[F5T_MAX_D], tmp[F5T_MAX_D];
+  for (uint r = 0; r < count; ++r) {
+    const uint p = pairs[first + r];
+    f5t_decode_bf16(rec, lat + (p / a.topk) * a.latent, out + p * a.M, a.M, work, tmp, t, nt);
+  }
+}
+
+kernel void k3_f5t_down(device const uchar* bank [[buffer(0)]], device const ulong* refs [[buffer(1)]],
+                        device const bfloat* act [[buffer(2)]], device const uint* slots [[buffer(3)]],
+                        device const uint* nslots [[buffer(4)]], device const uint* pairs [[buffer(5)]],
+                        device bfloat* out [[buffer(6)]], constant F5tArgs& a [[buffer(7)]],
+                        uint slot [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
+                        uint nt [[threads_per_threadgroup]]) {
+  if (slot >= nslots[0]) return;
+  const uint e = slots[3 * slot], first = slots[3 * slot + 1], count = slots[3 * slot + 2];
+  const device uchar* rec = bank + refs[e];
+  threadgroup float work[F5T_MAX_D], tmp[F5T_MAX_D];
+  for (uint r = 0; r < count; ++r) {
+    const uint p = pairs[first + r];
+    f5t_decode_bf16(rec, act + p * a.moe_inter, out + p * a.M, a.M, work, tmp, t, nt);
+  }
+}
+
+kernel void k3_f5t_situ(device const bfloat* gate [[buffer(0)]], device const bfloat* up [[buffer(1)]],
+                        device bfloat* out [[buffer(2)]], constant F5tArgs& a [[buffer(3)]],
+                        uint i [[thread_position_in_grid]]) {
+  if (i >= a.pairs * a.M) return;
+  out[i] = bfloat(k3_situ(float(gate[i]), float(up[i]), a.beta, a.lin));
+}

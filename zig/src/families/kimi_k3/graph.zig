@@ -32,12 +32,28 @@ pub const Graph = struct {
 
     pub fn buffers(g: *const Graph, out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator) !void {
         try out.appendSlice(a, g.prepared.bufs.items);
-        for (g.layers[0..g.ready]) |layer| if (layer.mlp == .moe) try out.append(a, layer.mlp.moe.table);
+        for (g.layers[0..g.ready]) |layer| if (layer.mlp == .moe) {
+            try out.append(a, layer.mlp.moe.table);
+            if (layer.mlp.moe.f5t) |*f| {
+                inline for (.{ f.gate, f.up, f.down }) |b| {
+                    try out.append(a, b.bank.buf);
+                    try out.append(a, b.refs);
+                }
+            }
+        };
     }
 
     pub fn deinit(g: *Graph) void {
         g.prepared.deinit();
-        for (g.layers[0..g.ready]) |layer| if (layer.mlp == .moe) layer.mlp.moe.table.deinit();
+        for (g.layers[0..g.ready]) |*layer| if (layer.mlp == .moe) {
+            layer.mlp.moe.table.deinit();
+            if (layer.mlp.moe.f5t) |*f| {
+                inline for (.{ &f.gate, &f.up, &f.down }) |b| {
+                    b.refs.deinit();
+                    b.bank.deinit();
+                }
+            }
+        };
         g.a.free(g.layers);
     }
 };
@@ -50,6 +66,7 @@ pub fn nativeShape(c: Config) !void {
     supported.experts = c.experts;
     supported.full_attn = c.full_attn;
     supported.dsa = c.dsa;
+    supported.f5t = c.f5t;
     if (!std.meta.eql(c, supported) or c.layers == 0 or c.layers > 93 or c.vocab < 256 or
         c.vocab > 163840 or c.vocab % 32 != 0 or c.experts < 16 or c.experts > 896 or c.experts % 8 != 0)
         return error.UnsupportedKimiNativeGeometry;
@@ -74,7 +91,7 @@ pub fn weightBytes(a: std.mem.Allocator, c: Config) !struct { source: u64, prepa
             if (s.rank == 2 and s.dtype == .bf16 and s.shape[1] % 64 == 0 and
                 std.mem.indexOf(u8, s.name, "kv_b_proj") == null and s.shape[0] != 1) prepared += n;
         }
-        if (c.isMoe(@intCast(i))) {
+        if (c.isMoe(@intCast(i)) and !c.f5t) {
             list.clearRetainingCapacity();
             try weights.expertSpecs(&c, @intCast(i), 0, tmp, &list);
             for (list.items) |s| source += bytes(s) * c.experts;

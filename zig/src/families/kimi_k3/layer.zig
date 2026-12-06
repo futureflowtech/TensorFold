@@ -95,7 +95,7 @@ pub fn moe(x: Ctx, e: mtl.ComputeEncoder, w: *const weights.Moe) !void {
     x.k.rows(e, xin, w.router.ref, sc.ref("rlogits"), sc.ref("part"), true, .{ .K = H, .N = c.experts, .rows = sc.rows, .x_stride = H, .y_stride = c.experts });
     x.k.routeTopk(e, sc.ref("rlogits"), w.bias.ref, sc.ref("tids"), sc.ref("tw"), sc.rows, .{ .experts = c.experts, .topk = c.topk });
     rows(x, e, xin, w.down, sc.ref("lat"), H, c.latent, H, c.latent);
-    try x.experts.run(e, w.table, sc);
+    if (w.f5t != null) try experts_mod.f5tRun(x.k, x.c, &w.f5t.?, e, sc) else try x.experts.run(e, w.table, sc);
     x.k.rmsNorm(e, sc.ref("ysum"), w.norm.ref, sc.ref("ynorm"), sc.rows, .{ .D = c.latent, .x_stride = c.latent, .y_stride = c.latent, .eps = c.eps });
     rows(x, e, sc.ref("ynorm"), w.up, sc.ref("up"), c.latent, H, c.latent, H);
     x.k.glu(e, xin, w.sh_gate.ref, w.sh_up.ref, sc.ref("sact"), sc.ref("part"), .{ .K = H, .N = c.shared_inter, .rows = sc.rows, .x_stride = H, .y_stride = c.shared_inter, .beta = c.situ_beta, .lin = c.situ_linear });

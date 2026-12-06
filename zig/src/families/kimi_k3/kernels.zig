@@ -19,6 +19,8 @@ pub const NormArgs = extern struct { D: u32, x_stride: u32, y_stride: u32, eps: 
 pub const RouteArgs = extern struct { experts: u32, topk: u32 };
 pub const PlanArgs = extern struct { pairs: u32, experts: u32, first: u32, last: u32 };
 pub const XpArgs = extern struct { K: u32, N: u32, topk: u32, rows_max: u32, beta: f32, lin: f32 };
+/// F5T slot pass: M output rows (moe_inter for gate|up, latent for down); `pairs` is rows*topk.
+pub const F5tArgs = extern struct { pairs: u32, M: u32, latent: u32, moe_inter: u32, topk: u32, beta: f32, lin: f32 };
 pub const KdaArgs = extern struct { heads: u32, head0: u32, proj_stride: u32, gate_stride: u32, out_stride: u32, log_rows: u32, lower_bound: f32, eps: f32 };
 pub const KdaSeg = extern struct { first: u32, rows: u32, kept: u32, flags: u32, slot: u32 };
 pub const KdaState = extern struct { S: u64, conv: u64, log_a: u64, log_k: u64, log_u: u64, log_x: u64 };
@@ -71,6 +73,9 @@ pub const Kernels = struct {
     xp_down: [2]mtl.Pipeline,
     xp_combine: mtl.Pipeline,
     xp_combine_f32: mtl.Pipeline,
+    f5t_up: mtl.Pipeline,
+    f5t_down: mtl.Pipeline,
+    f5t_situ: mtl.Pipeline,
     kda: mtl.Pipeline,
     mla_cache: mtl.Pipeline,
     mla_qlat: mtl.Pipeline,
@@ -265,6 +270,36 @@ pub const Kernels = struct {
         e.setBuffer(y.buf, y.off, 2);
         e.setBuffer(tvm.buf, tvm.off, 3);
         e.dispatchGroups(mtl.Size.of(1, 1, 1), mtl.Size.of(threads, 1, 1));
+    }
+
+    fn f5tBank(e: mtl.ComputeEncoder, p: mtl.Pipeline, bank: Ref, refs: Ref, x: Ref, slots: Ref, nslots: Ref, pairs: Ref, out: Ref, max_slots: u32, a: F5tArgs) void {
+        e.setPipeline(p);
+        e.setBuffer(bank.buf, bank.off, 0);
+        e.setBuffer(refs.buf, refs.off, 1);
+        e.setBuffer(x.buf, x.off, 2);
+        e.setBuffer(slots.buf, slots.off, 3);
+        e.setBuffer(nslots.buf, nslots.off, 4);
+        e.setBuffer(pairs.buf, pairs.off, 5);
+        e.setBuffer(out.buf, out.off, 6);
+        e.setValue(a, 7);
+        e.dispatchGroups(mtl.Size.of(max_slots, 1, 1), mtl.Size.of(1024, 1, 1));
+    }
+
+    /// Gate and up through their banks, then SiTU(gate, up) in place of `act`.
+    pub fn f5tUp(k: *const Kernels, e: mtl.ComputeEncoder, gate: Ref, gate_refs: Ref, up: Ref, up_refs: Ref, lat: Ref, slots: Ref, nslots: Ref, pairs: Ref, act: Ref, up_out: Ref, max_slots: u32, a: F5tArgs) void {
+        f5tBank(e, k.f5t_up, gate, gate_refs, lat, slots, nslots, pairs, act, max_slots, a);
+        f5tBank(e, k.f5t_up, up, up_refs, lat, slots, nslots, pairs, up_out, max_slots, a);
+        e.setPipeline(k.f5t_situ);
+        e.setBuffer(act.buf, act.off, 0);
+        e.setBuffer(up_out.buf, up_out.off, 1);
+        e.setBuffer(act.buf, act.off, 2);
+        e.setValue(a, 3);
+        e.dispatchThreads(mtl.Size.of(a.pairs * a.M, 1, 1), mtl.Size.of(256, 1, 1));
+    }
+
+    /// Down through its bank: x is each pair's activation, y is the pair's latent row.
+    pub fn f5tDown(k: *const Kernels, e: mtl.ComputeEncoder, bank: Ref, refs: Ref, act: Ref, slots: Ref, nslots: Ref, pairs: Ref, out: Ref, max_slots: u32, a: F5tArgs) void {
+        f5tBank(e, k.f5t_down, bank, refs, act, slots, nslots, pairs, out, max_slots, a);
     }
 
     /// KDA over a round: a threadgroup per (local head, segment), rows in order inside.

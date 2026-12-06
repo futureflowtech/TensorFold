@@ -32,6 +32,8 @@ pub const Config = struct {
     situ_beta: f32 = 4.0,
     situ_linear: f32 = 25.0,
     routed_scale: f32 = 1.0,
+    /// The checkpoint has resident F5VB expert banks instead of MXFP4 expert tensors.
+    f5t: bool = false,
     /// 0-based layer i is MLA when i + 1 is in config's 1-based full_attn_layers.
     full_attn: std.StaticBitSet(128) = defaultFull(),
 

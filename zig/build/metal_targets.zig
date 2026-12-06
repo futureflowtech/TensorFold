@@ -382,6 +382,15 @@ pub fn metalTargets(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     }) });
     b.installArtifact(k3_validate);
     b.step("tf-k3-validate", "Kimi K3's checkpoint: index, headers, coverage and every tensor against the family").dependOn(&b.addInstallArtifact(k3_validate, .{}).step);
+    const k3_f5t = b.addExecutable(.{ .name = "tf-k3-f5t", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/kimi_k3/f5t.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{ .{ .name = "metal", .module = metal }, .{ .name = "kimi_k3", .module = kimi }, .{ .name = "kimi_metallib", .module = kimi_bytes } },
+    }) });
+    b.installArtifact(k3_f5t);
+    b.step("tf-k3-f5t", "Kimi K3.1 with resident F5VB banks: load a cut model and run a token").dependOn(&b.addInstallArtifact(k3_f5t, .{}).step);
     const k3_cluster = b.addExecutable(.{ .name = "tf-k3-cluster", .root_module = b.createModule(.{
         .root_source_file = b.path("zig/tests/kimi_k3/cluster.zig"),
         .target = target,

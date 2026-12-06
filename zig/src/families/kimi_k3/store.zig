@@ -2,6 +2,9 @@
 const std = @import("std");
 const mtl = @import("metal");
 const Ref = @import("kernels.zig").Ref;
+const f5t_bank = @import("f5t_bank.zig");
+
+pub const BankKind = enum { gate, up, down };
 
 pub const DType = enum {
     bf16,
@@ -60,9 +63,16 @@ pub const Tensor = struct {
 pub const Source = struct {
     ptr: *anyopaque,
     getFn: *const fn (ptr: *anyopaque, name: []const u8, dtype: DType, shape: []const u32) anyerror!Tensor,
+    bankFn: ?*const fn (ptr: *anyopaque, layer: u32, kind: BankKind, device: mtl.Device) anyerror!f5t_bank.Bank = null,
 
     /// The tensor `name`, checked against the dtype and shape the config implies.
     pub fn get(s: Source, name: []const u8, dtype: DType, shape: []const u32) !Tensor {
         return s.getFn(s.ptr, name, dtype, shape);
+    }
+
+    /// The F5VB bank of `kind` for layer `layer`, when the checkpoint has resident banks.
+    pub fn f5t(s: Source, layer: u32, kind: BankKind, device: mtl.Device) !?f5t_bank.Bank {
+        const f = s.bankFn orelse return null;
+        return try f(s.ptr, layer, kind, device);
     }
 };

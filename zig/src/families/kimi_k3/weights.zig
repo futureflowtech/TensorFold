@@ -4,6 +4,7 @@ const mtl = @import("metal");
 const config = @import("config.zig");
 const store = @import("store.zig");
 const kernels = @import("kernels.zig");
+const f5t_bank = @import("f5t_bank.zig");
 const Tensor = store.Tensor;
 const Config = config.Config;
 
@@ -21,7 +22,9 @@ pub const Mla = struct {
     indexer: ?Indexer = null,
 };
 pub const Dense = struct { gate: Tensor, up: Tensor, down: Tensor };
-pub const Moe = struct { router: Tensor, bias: Tensor, down: Tensor, norm: Tensor, up: Tensor, sh_gate: Tensor, sh_up: Tensor, sh_down: Tensor, table: mtl.Buffer };
+pub const F5tBank = struct { bank: f5t_bank.Bank, refs: mtl.Buffer };
+pub const F5t = struct { gate: F5tBank, up: F5tBank, down: F5tBank };
+pub const Moe = struct { router: Tensor, bias: Tensor, down: Tensor, norm: Tensor, up: Tensor, sh_gate: Tensor, sh_up: Tensor, sh_down: Tensor, table: mtl.Buffer, f5t: ?F5t = null };
 
 pub const Layer = struct {
     in_norm: Tensor,
@@ -166,7 +169,17 @@ pub fn layer(c: *const Config, i: u32, src: store.Source, device: mtl.Device, gp
     errdefer m.table.deinit();
     const table = m.table.slice(kernels.ExpertPtrs, c.experts);
     @memset(table, std.mem.zeroes(kernels.ExpertPtrs));
-    for (first..last) |e| {
+    m.f5t = null;
+    if (src.bankFn != null) {
+        const gate = (try src.f5t(i, .gate, device)) orelse return error.MissingF5tBank;
+        const up = (try src.f5t(i, .up, device)) orelse return error.MissingF5tBank;
+        const down = (try src.f5t(i, .down, device)) orelse return error.MissingF5tBank;
+        m.f5t = .{
+            .gate = try bankRefs(device, gate, c.experts),
+            .up = try bankRefs(device, up, c.experts),
+            .down = try bankRefs(device, down, c.experts),
+        };
+    } else for (first..last) |e| {
         specs.clearRetainingCapacity();
         try expertSpecs(c, i, @intCast(e), a, &specs);
         var t: [6]Tensor = undefined;
@@ -175,6 +188,14 @@ pub fn layer(c: *const Config, i: u32, src: store.Source, device: mtl.Device, gp
     }
     l.mlp = .{ .moe = m };
     return l;
+}
+
+fn bankRefs(device: mtl.Device, bank: f5t_bank.Bank, experts: u32) !F5tBank {
+    const refs = try device.buffer(@as(usize, experts) * @sizeOf(u64), mtl.ResourceOptions.shared);
+    errdefer refs.deinit();
+    const p = refs.slice(u64, experts);
+    for (bank.parsed.entries, 0..) |e, j| p[j] = e.off;
+    return .{ .bank = bank, .refs = refs };
 }
 
 pub fn head(c: *const Config, src: store.Source, gpa: std.mem.Allocator) !Head {

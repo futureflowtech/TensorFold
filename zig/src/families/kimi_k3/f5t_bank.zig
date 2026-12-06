@@ -12,13 +12,17 @@ pub const Bank = struct {
     /// Open `path` as a bank of `n` experts shaped [m, d]; the file must be a whole F5VB bank.
     pub fn open(io: std.Io, path: []const u8, device: mtl.Device, n: u32, m: u32, d: u32) !Bank {
         const file = try std.Io.Dir.cwd().openFile(io, path, .{});
-        defer file.close();
+        defer file.close(io);
         const len = (try file.stat(io)).size;
         const page = std.heap.page_size_min;
         const map_len = (len + page - 1) & ~(page - 1);
         const map = try std.posix.mmap(null, map_len, .{ .READ = true }, .{ .TYPE = .PRIVATE }, file.handle, 0);
         errdefer std.posix.munmap(map);
         const parsed = try f5t.parseBank(map[0..len], n, m, d);
+        errdefer {
+            if (parsed.masks.len != 0) std.heap.page_allocator.free(parsed.masks);
+            std.heap.page_allocator.free(parsed.entries);
+        }
         const buf = try device.bufferNoCopy(map.ptr, map_len, mtl.ResourceOptions.shared);
         return .{ .map = map, .buf = buf, .parsed = parsed };
     }
@@ -26,6 +30,8 @@ pub const Bank = struct {
     pub fn deinit(b: *Bank) void {
         b.buf.deinit();
         std.posix.munmap(b.map);
+        if (b.parsed.masks.len != 0) std.heap.page_allocator.free(b.parsed.masks);
+        std.heap.page_allocator.free(b.parsed.entries);
     }
 
     /// The record of expert `e`, as a buffer binding the kernel can read.

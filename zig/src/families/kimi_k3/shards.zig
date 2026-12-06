@@ -5,6 +5,7 @@ const store = @import("store.zig");
 const header = @import("shard_header.zig");
 const st = @import("safetensors");
 const config = @import("config.zig");
+const f5t_bank = @import("f5t_bank.zig");
 
 const Entry = header.Entry;
 const File = struct { path: [:0]const u8, map: ?mtl.MappedFile = null, buffer: ?mtl.Buffer = null, entries: std.StringHashMapUnmanaged(Entry) = .empty };
@@ -16,6 +17,8 @@ pub const Shards = struct {
     gpa: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
     device: mtl.Device,
+    io: std.Io,
+    dir: []const u8,
     cfg: config.Config = .{},
     files: std.ArrayList(File) = .empty,
     /// Our short name to the index of the file that holds it, from model.safetensors.index.json.
@@ -23,11 +26,18 @@ pub const Shards = struct {
 
     /// Read `dir`'s config and index; files are mapped as their tensors are asked for.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, device: mtl.Device, dir: []const u8) !Shards {
-        var s = Shards{ .gpa = gpa, .arena = std.heap.ArenaAllocator.init(gpa), .device = device };
+        var s = Shards{ .gpa = gpa, .arena = std.heap.ArenaAllocator.init(gpa), .device = device, .io = io, .dir = "" };
         errdefer s.deinit();
         const a = s.arena.allocator();
         const cfg_text = try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ dir, "config.json" }), a, .limited(16 << 20));
         s.cfg = try config.parse(a, cfg_text);
+        s.io = io;
+        s.dir = try a.dupe(u8, dir);
+        if (std.Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ dir, "f5t" }), .{})) |d| {
+            var bank_dir = d;
+            bank_dir.close(io);
+            s.cfg.f5t = true;
+        } else |_| {}
         const index = try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ dir, "model.safetensors.index.json" }), a, .limited(st.index.max_bytes));
         const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, index, .{});
         const map = try st.index.weightMap(parsed);
@@ -69,7 +79,22 @@ pub const Shards = struct {
     }
 
     pub fn source(s: *Shards) store.Source {
-        return .{ .ptr = s, .getFn = getFn };
+        return .{ .ptr = s, .getFn = getFn, .bankFn = if (s.cfg.f5t) bankFn else null };
+    }
+
+    fn bankFn(ptr: *anyopaque, layer: u32, kind: store.BankKind, device: mtl.Device) anyerror!f5t_bank.Bank {
+        const s: *Shards = @ptrCast(@alignCast(ptr));
+        const a = s.arena.allocator();
+        const suffix = switch (kind) {
+            .gate => "ffn_gate_exps",
+            .up => "ffn_up_exps",
+            .down => "ffn_down_exps",
+        };
+        const name = try std.fmt.allocPrint(a, "f5t/blk.{d}.{s}.f5vb", .{ layer, suffix });
+        const path = try std.fs.path.join(a, &.{ s.dir, name });
+        const m = if (kind == .down) s.cfg.latent else s.cfg.moe_inter;
+        const d = if (kind == .down) s.cfg.moe_inter else s.cfg.latent;
+        return f5t_bank.Bank.open(s.io, path, device, s.cfg.experts, m, d);
     }
 
     fn getFn(ptr: *anyopaque, name: []const u8, dtype: store.DType, shape: []const u32) anyerror!store.Tensor {

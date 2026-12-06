@@ -53,12 +53,33 @@ pub const Synth = struct {
     device: mtl.Device,
     queue: mtl.Queue,
     k: *const kernels.Kernels,
+    io: std.Io = undefined,
+    bank_dir: ?[]const u8 = null,
+    experts: u32 = 896,
+    moe_inter: u32 = 3072,
+    latent: u32 = 3584,
     bufs: std.ArrayList(mtl.Buffer) = .empty,
     made: std.StringHashMapUnmanaged(store.Tensor) = .empty,
     bytes: usize = 0,
 
     pub fn source(s: *Synth) store.Source {
-        return .{ .ptr = s, .getFn = getFn };
+        return .{ .ptr = s, .getFn = getFn, .bankFn = if (s.bank_dir != null) bankFn else null };
+    }
+
+    fn bankFn(ptr: *anyopaque, layer: u32, kind: store.BankKind, device: mtl.Device) anyerror!k3.f5t_bank.Bank {
+        const s: *Synth = @ptrCast(@alignCast(ptr));
+        const suffix = switch (kind) {
+            .gate => "ffn_gate_exps",
+            .up => "ffn_up_exps",
+            .down => "ffn_down_exps",
+        };
+        const name = try std.fmt.allocPrint(s.gpa, "blk.{d}.{s}.f5vb", .{ layer, suffix });
+        defer s.gpa.free(name);
+        const path = try std.fs.path.join(s.gpa, &.{ s.bank_dir.?, "f5t", name });
+        defer s.gpa.free(path);
+        const m = if (kind == .down) s.latent else s.moe_inter;
+        const d = if (kind == .down) s.moe_inter else s.latent;
+        return k3.f5t_bank.Bank.open(s.io, path, device, s.experts, m, d);
     }
 
     fn getFn(ptr: *anyopaque, name: []const u8, dtype: store.DType, shape_in: []const u32) anyerror!store.Tensor {

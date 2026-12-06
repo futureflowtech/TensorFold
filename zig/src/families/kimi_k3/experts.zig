@@ -3,6 +3,7 @@ const std = @import("std");
 const mtl = @import("metal");
 const Config = @import("config.zig").Config;
 const kernels = @import("kernels.zig");
+const weights = @import("weights.zig");
 const Scratch = @import("round.zig").Scratch;
 
 /// The MoE layer's call: from sc.lat (latent rows), sc.tids and sc.tw (routes), write sc.ysum (bf16 latent sum).
@@ -50,3 +51,17 @@ pub const Local = struct {
         k.combine(e, sc.ref("xout"), sc.ref("where"), sc.ref("tw"), if (l.partial) |p| .{ .buf = p } else sc.ref("ysum"), sc.ref("tids"), sc.rows, l.partial != null, per, l.first / per, (l.last - l.first) / per, down);
     }
 };
+
+/// All experts from the three resident F5VB banks: plan, gate|up through the banks then SiTU, down, combine.
+pub fn f5tRun(k: *const kernels.Kernels, c: *const Config, f: *const weights.F5t, e: mtl.ComputeEncoder, sc: *Scratch) !void {
+    const pairs = sc.rows * c.topk;
+    k.plan(e, sc.ref("tids"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("where"), .{ .pairs = pairs, .experts = c.experts, .first = 0, .last = c.experts });
+    const max_slots = @min(c.experts, pairs);
+    const up = kernels.F5tArgs{ .pairs = pairs, .M = c.moe_inter, .latent = c.latent, .moe_inter = c.moe_inter, .topk = c.topk, .beta = c.situ_beta, .lin = c.situ_linear };
+    k.f5tUp(e, .{ .buf = f.gate.bank.buf }, .{ .buf = f.gate.refs }, .{ .buf = f.up.bank.buf }, .{ .buf = f.up.refs }, sc.ref("lat"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("act"), sc.ref("xout"), max_slots, up);
+    var down = up;
+    down.M = c.latent;
+    k.f5tDown(e, .{ .buf = f.down.bank.buf }, .{ .buf = f.down.refs }, sc.ref("act"), sc.ref("slots"), sc.ref("nslots"), sc.ref("pairs"), sc.ref("xout"), max_slots, down);
+    const per = c.experts / 8;
+    k.combine(e, sc.ref("xout"), sc.ref("where"), sc.ref("tw"), sc.ref("ysum"), sc.ref("tids"), sc.rows, false, per, 0, per, .{ .K = c.latent, .N = c.latent, .topk = c.topk, .rows_max = sc.rows, .beta = c.situ_beta, .lin = c.situ_linear });
+}

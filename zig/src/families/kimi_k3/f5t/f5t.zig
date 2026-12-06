@@ -5,6 +5,8 @@ const std = @import("std");
 pub const max_sections = 15;
 pub const max_d = 8192;
 pub const max_m = 8192;
+/// The 128x112 F5T1 record used by the host and Metal codec tests.
+pub const synth_record = @embedFile("fixtures/synth_f5t.bin");
 
 pub const Error = error{
     BadBank,
