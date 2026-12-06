@@ -15,6 +15,7 @@ pub const Bank = struct {
         const file = try std.Io.Dir.cwd().openFile(io, path, .{});
         defer file.close(io);
         const len = (try file.stat(io)).size;
+        if (len < 64) return f5t.Error.BadBank;
         const page = std.heap.page_size_min;
         const map_len = (len + page - 1) & ~(page - 1);
         const map = try std.posix.mmap(null, map_len, .{ .READ = true }, .{ .TYPE = .PRIVATE }, file.handle, 0);

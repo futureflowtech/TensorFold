@@ -103,6 +103,7 @@ class GGUF:
         paths = sorted(glob.glob(pattern))
         if not paths:
             raise SystemExit(f"no GGUF files match {pattern!r}")
+        split_count, split_no = None, set()
         for path in paths:
             with open(path, "rb") as f:
                 if f.read(4) != b"GGUF":
@@ -124,6 +125,9 @@ class GGUF:
                 self.kv.setdefault(k, v)
             for name, dims, t, off in entries:
                 self.tensors[name] = (tuple(reversed(dims)), t, path, start + off)
+        if split_count is not None:
+            if len(paths) != split_count or split_no != set(range(split_count)):
+                raise SystemExit(f"{pattern!r}: {len(paths)} shards, ids {sorted(split_no)}, expected {split_count}")
 
     def map(self, path: str) -> mmap.mmap:
         if path not in self._maps:

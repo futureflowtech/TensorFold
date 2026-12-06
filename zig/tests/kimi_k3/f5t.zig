@@ -123,10 +123,7 @@ pub fn main(init: std.process.Init) !void {
     defer nslots.deinit();
     const pairs = try g.device.buffer(4, mtl.ResourceOptions.shared);
     defer pairs.deinit();
-    const s3 = slots.slice(u32, 6);
-    s3[3] = 0;
-    s3[4] = 0;
-    s3[5] = 1;
+    const s3 = slots.slice(u32, 3);
     s3[0] = 0;
     s3[1] = 0;
     s3[2] = 1;

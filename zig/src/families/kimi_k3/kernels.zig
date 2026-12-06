@@ -283,7 +283,7 @@ pub const Kernels = struct {
         e.setBuffer(out.buf, out.off, 6);
         e.setValue(a, 7);
         e.setBuffer(tvm.buf, tvm.off, 8);
-        e.dispatchGroups(mtl.Size.of(max_slots, 1, 1), mtl.Size.of(1024, 1, 1));
+        e.dispatchGroups(mtl.Size.of(max_slots, 1, 1), mtl.Size.of(@intCast(@min(1024, p.maxThreads())), 1, 1));
     }
 
     /// Gate and up through their banks, then SiTU(gate, up) in place of `act`.

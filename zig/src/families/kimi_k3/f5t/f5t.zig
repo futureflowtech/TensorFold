@@ -203,6 +203,7 @@ pub fn viewRecord(bytes: []const u8, entry_m: u32, entry_d: u32) Error!Record {
     if (!inRange(h.off_sec, @as(usize, h.nsec) * 32, h.used)) return Error.BadRecord;
     if (h.off_scale % 4 != 0 or h.off_mix % 4 != 0 or h.off_sec % 4 != 0) return Error.BadRecord;
     const mix_flag = (h.flags & 1) != 0;
+    if (!mix_flag and (h.d & (h.d - 1)) != 0) return Error.BadRecord;
     var mix: ?[]const f32 = null;
     if (mix_flag) {
         if (h.d / (h.d & (0 -% h.d)) > 7) return Error.BadRecord;
@@ -429,6 +430,13 @@ test "one synthetic record decodes to the Metal kernel's bits" {
         h = (h ^ b) *% 1099511628211;
     }
     try std.testing.expectEqual(@as(u64, 0xe95f9f8b3a061d93), h);
+}
+
+test "an unmixed non-power-of-two record is rejected" {
+    var rec_buf: [20480]u8 align(64) = undefined;
+    @memcpy(&rec_buf, @embedFile("fixtures/synth_f5t.bin"));
+    std.mem.writeInt(u32, rec_buf[28..32], 0, .little);
+    try std.testing.expectError(Error.BadRecord, viewRecord(&rec_buf, 128, 112));
 }
 
 test "a one-expert bank parses its record" {
