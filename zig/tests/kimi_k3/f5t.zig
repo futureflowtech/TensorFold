@@ -7,10 +7,43 @@ const synth = @import("synth.zig");
 const Gpu = gpu_mod.Gpu;
 
 const record_m: u32 = 128;
-const record_d: u32 = 112;
+const record_d: u32 = 128;
+const record_len: usize = 4744;
 
-fn writeBank(io: std.Io, gpa: std.mem.Allocator, dir: []const u8, name: []const u8, bm: u32, bd: u32, n: u32) !void {
-    const rec: []const u8 = k3.f5t.synth_record;
+/// A square 128x128 record: one section, one column, a table of ones. The F5T format requires
+/// m to be a multiple of the 64-byte block, so a 112-wide synthetic record cannot represent a
+/// transposed down projection. A square record is its own transpose.
+fn makeRecord() [record_len]u8 {
+    var bytes: [record_len]u8 align(64) = @splat(0);
+    @memcpy(bytes[0..4], "F5T1");
+    std.mem.writeInt(u32, bytes[4..8], 3, .little);
+    std.mem.writeInt(u32, bytes[8..12], record_m, .little);
+    std.mem.writeInt(u32, bytes[12..16], record_d, .little);
+    std.mem.writeInt(u32, bytes[16..20], 10, .little);
+    std.mem.writeInt(u32, bytes[20..24], 128, .little);
+    std.mem.writeInt(u32, bytes[24..28], 1, .little);
+    std.mem.writeInt(u32, bytes[32..36], record_len, .little);
+    std.mem.writeInt(u32, bytes[36..40], 80, .little);
+    std.mem.writeInt(u32, bytes[40..44], 64, .little);
+    std.mem.writeInt(u32, bytes[48..52], 592, .little);
+    for (0..record_d) |i| {
+        std.mem.writeInt(u32, bytes[80 + 4 * i ..][0..4], @bitCast(@as(f32, 1.0)), .little);
+    }
+    std.mem.writeInt(u32, bytes[592..596], 1, .little); // cls
+    std.mem.writeInt(u32, bytes[596..600], 1, .little); // V
+    std.mem.writeInt(u32, bytes[600..604], 1, .little); // B
+    std.mem.writeInt(u32, bytes[604..608], 1, .little); // k
+    std.mem.writeInt(u32, bytes[608..612], 624, .little); // cols
+    std.mem.writeInt(u32, bytes[612..616], 628, .little); // path
+    std.mem.writeInt(u32, bytes[616..620], 644, .little); // seed
+    std.mem.writeInt(u32, bytes[620..624], 648, .little); // table
+    for (0..1024) |i| {
+        std.mem.writeInt(u32, bytes[648 + 4 * i ..][0..4], @bitCast(@as(f32, 1.0)), .little);
+    }
+    return bytes;
+}
+
+fn writeBank(io: std.Io, gpa: std.mem.Allocator, dir: []const u8, name: []const u8, bm: u32, bd: u32, n: u32, rec: []const u8) !void {
     const pool_off = std.mem.alignForward(usize, 64 + 32 * n, 64);
     const stride = std.mem.alignForward(usize, rec.len, 64);
     const total = pool_off + stride * n;
@@ -51,9 +84,10 @@ pub fn main(init: std.process.Init) !void {
         else => return e,
     };
     const n: u32 = 16;
-    try writeBank(io, gpa, dir, "blk.1.ffn_gate_exps.f5vb", 3072, 3584, n);
-    try writeBank(io, gpa, dir, "blk.1.ffn_up_exps.f5vb", 3072, 3584, n);
-    try writeBank(io, gpa, dir, "blk.1.ffn_down_exps.f5vb", 3584, 3072, n);
+    const record = makeRecord();
+    try writeBank(io, gpa, dir, "blk.1.ffn_gate_exps.f5vb", 3072, 3584, n, record[0..]);
+    try writeBank(io, gpa, dir, "blk.1.ffn_up_exps.f5vb", 3072, 3584, n, record[0..]);
+    try writeBank(io, gpa, dir, "blk.1.ffn_down_exps.f5vb", 3584, 3072, n, record[0..]);
 
     var g = try Gpu.init();
     defer g.deinit();
@@ -89,11 +123,9 @@ pub fn main(init: std.process.Init) !void {
     defer bank.deinit();
     const x = try gpa.alloc(f32, record_d);
     defer gpa.free(x);
-    const xr = k3.f5t.synth_x;
-    var raw: [4]u8 = undefined;
-    @memcpy(&raw, xr[0..4]);
     for (x, 0..) |*v, i| {
-        const bits = std.mem.readInt(u32, xr[4 * i ..][0..4], .little);
+        const f: f32 = @floatFromInt(@as(i32, @intCast(i % 9)) - 4);
+        const bits: u32 = @bitCast(f);
         const rounded = bits +% 0x7FFF +% ((bits >> 16) & 1);
         v.* = @bitCast(rounded & 0xFFFF0000);
     }
