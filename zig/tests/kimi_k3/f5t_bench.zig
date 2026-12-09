@@ -5,7 +5,7 @@ const k3 = @import("kimi_k3");
 const gpu_mod = @import("gpu.zig");
 const Gpu = gpu_mod.Gpu;
 
-const usage = "tf-k3-f5t-bench BANK M D EXPERTS KIND [PAIRS] [THREADS] [REPS] [all|one]: KIND is gate or down";
+const usage = "tf-k3-f5t-bench BANK M D EXPERTS KIND [PAIRS] [THREADS] [REPS] [all|one] [TILE_ROWS]: KIND is gate or down";
 
 const Kind = enum { gate, down };
 
@@ -19,6 +19,7 @@ const Args = struct {
     threads: u32 = 1024,
     reps: u32 = 20,
     all: bool = true,
+    tile_rows: u32 = 0,
 };
 
 fn parse(argv: []const [:0]const u8) !Args {
@@ -34,6 +35,7 @@ fn parse(argv: []const [:0]const u8) !Args {
     if (argv.len > 7) a.threads = try std.fmt.parseInt(u32, argv[7], 10);
     if (argv.len > 8) a.reps = try std.fmt.parseInt(u32, argv[8], 10);
     if (argv.len > 9) a.all = std.mem.eql(u8, argv[9], "all");
+    if (argv.len > 10) a.tile_rows = try std.fmt.parseInt(u32, argv[10], 10);
     return a;
 }
 
@@ -63,7 +65,10 @@ fn runOnce(g: *Gpu, a: Args, bank: *k3.f5t_bank.Bank, refs: mtl.Buffer, x: mtl.B
         .lin = 25.0,
     };
     for (0..a.reps) |_| {
-        enc.setPipeline(if (a.kind == .gate) g.k.f5t_up else g.k.f5t_down);
+        enc.setPipeline(if (a.tile_rows != 0)
+            (if (a.kind == .gate) g.k.f5t_up_tiled else g.k.f5t_down_tiled)
+        else
+            (if (a.kind == .gate) g.k.f5t_up else g.k.f5t_down));
         enc.setBuffer(bank.buf, 0, 0);
         enc.setBuffer(refs, 0, 1);
         enc.setBuffer(x, 0, 2);
@@ -73,7 +78,12 @@ fn runOnce(g: *Gpu, a: Args, bank: *k3.f5t_bank.Bank, refs: mtl.Buffer, x: mtl.B
         enc.setBuffer(y, 0, 6);
         enc.setValue(fargs, 7);
         enc.setBuffer(bank.tvm, 0, 8);
-        enc.dispatchGroups(mtl.Size.of(max_slots, 1, 1), mtl.Size.of(a.threads, 1, 1));
+        const tiles: u32 = if (a.tile_rows == 0) 1 else (a.m + a.tile_rows - 1) / a.tile_rows;
+        if (a.tile_rows != 0) {
+            enc.setValue(a.tile_rows, 9);
+            enc.setValue(max_slots, 10);
+        }
+        enc.dispatchGroups(mtl.Size.of(max_slots * tiles, 1, 1), mtl.Size.of(a.threads, 1, 1));
     }
     enc.end();
     cb.commit();

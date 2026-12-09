@@ -192,6 +192,31 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("row 0 host {d} gpu {d}\n", .{ want[0], v });
         return error.F5tSlotMismatch;
     }
+    // The tiled slot decodes the same record in row ranges.
+    const tile_rows: u32 = 32;
+    const cb3 = g.queue.commandBuffer();
+    const enc3 = cb3.compute(.serial);
+    enc3.setPipeline(k.f5t_up_tiled);
+    enc3.setBuffer(bank.buf, 0, 0);
+    enc3.setBuffer(refs, 0, 1);
+    enc3.setBuffer(xb, 0, 2);
+    enc3.setBuffer(slots, 0, 3);
+    enc3.setBuffer(nslots, 0, 4);
+    enc3.setBuffer(pairs, 0, 5);
+    enc3.setBuffer(yb, 0, 6);
+    enc3.setValue(k3.kernels.F5tArgs{ .pairs = 1, .M = record_m, .latent = record_d, .moe_inter = record_m, .topk = 1, .beta = 4.0, .lin = 25.0 }, 7);
+    enc3.setBuffer(bank.tvm, 0, 8);
+    enc3.setValue(tile_rows, 9);
+    enc3.setValue(@as(u32, 1), 10);
+    enc3.dispatchGroups(mtl.Size.of((record_m + tile_rows - 1) / tile_rows, 1, 1), mtl.Size.of(1024, 1, 1));
+    enc3.end();
+    cb3.commit();
+    cb3.wait();
+    if (cb3.failure() != null) return error.F5tSlotGpu;
+    for (want, got) |w, bits| {
+        const v: f32 = @bitCast(@as(u32, bits) << 16);
+        if (!std.math.approxEqAbs(f32, w, v, 2e-3 * @max(1.0, @abs(w)))) return error.F5tTileMismatch;
+    }
     std.debug.print("slot kernel checked against the host decoder\n", .{});
     std.debug.print("PASS\n", .{});
 }

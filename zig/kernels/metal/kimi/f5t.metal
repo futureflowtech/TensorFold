@@ -151,9 +151,10 @@ static inline float f5t_row_value(device const uchar* rec, threadgroup const flo
   return acc;
 }
 
-static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat* x, device bfloat* y,
-                                   device const float* tvm, uint M, threadgroup float* work,
-                                   threadgroup float* tmp, uint t, uint nt) {
+static inline void f5t_decode_bf16_range(device const uchar* rec, device const bfloat* x, device bfloat* y,
+                                         device const float* tvm, uint M, threadgroup float* work,
+                                         threadgroup float* tmp, uint t, uint nt,
+                                         uint row_begin, uint row_end) {
   const device f5t_header& h = *(device const f5t_header*)rec;
   if (h.magic != 0x31543546u || h.version < 1 || h.version > 3 || h.d > F5T_MAX_D || h.d == 0) {
     for (uint i = t; i < M; i += nt) y[i] = bfloat(0.0f);
@@ -202,7 +203,7 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
   const uint L = h.L, block = h.block, m = min(h.m, M);
   bool packed = true;
   for (uint qq = 0; qq < h.nsec; ++qq) if (sec[qq].V != 4 && sec[qq].V != 2) packed = false;
-  for (uint row0 = 4 * t; row0 < M; row0 += 4 * nt) {
+  for (uint row0 = row_begin + 4 * t; row0 < row_end; row0 += 4 * nt) {
     if (!packed || row0 + 4 > m) {
       for (uint r = 0; r < 4; ++r) {
         const uint row = row0 + r;
@@ -275,6 +276,56 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
     y[row0 + 2] = bfloat(a2);
     y[row0 + 3] = bfloat(a3);
   }
+}
+
+static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat* x, device bfloat* y,
+                                   device const float* tvm, uint M, threadgroup float* work,
+                                   threadgroup float* tmp, uint t, uint nt) {
+  f5t_decode_bf16_range(rec, x, y, tvm, M, work, tmp, t, nt, 0, M);
+}
+
+static inline void f5t_slot_tiled(device const uchar* bank, device const ulong* refs,
+                                  device const bfloat* x, device const uint* slots, device const uint* nslots,
+                                  device const uint* pairs, device bfloat* out, constant F5tArgs& a,
+                                  device const float* tvm, uint tile_rows, threadgroup float* work,
+                                  threadgroup float* tmp, uint slot, uint tile, uint t, uint nt) {
+  if (slot >= nslots[0]) return;
+  const uint begin = tile * tile_rows;
+  if (begin >= a.M) return;
+  const uint end = min(begin + tile_rows, a.M);
+  const uint e = slots[3 * slot], first = slots[3 * slot + 1], count = slots[3 * slot + 2];
+  const device uchar* rec = bank + refs[e];
+  for (uint r = 0; r < count; ++r) {
+    const uint p = pairs[first + r];
+    f5t_decode_bf16_range(rec, x + (p / a.topk) * a.latent, out + p * a.M, tvm, a.M,
+                          work, tmp, t, nt, begin, end);
+  }
+}
+
+kernel void k3_f5t_up_tiled(device const uchar* bank [[buffer(0)]], device const ulong* refs [[buffer(1)]],
+                            device const bfloat* lat [[buffer(2)]], device const uint* slots [[buffer(3)]],
+                            device const uint* nslots [[buffer(4)]], device const uint* pairs [[buffer(5)]],
+                            device bfloat* out [[buffer(6)]], constant F5tArgs& a [[buffer(7)]],
+                            device const float* tvm [[buffer(8)]], constant uint& tile_rows [[buffer(9)]],
+                            constant uint& slot_count [[buffer(10)]],
+                            uint st [[threadgroup_position_in_grid]],
+                            uint t [[thread_index_in_threadgroup]], uint nt [[threads_per_threadgroup]]) {
+  threadgroup float work[F5T_MAX_D], tmp[F5T_MAX_D];
+  const uint tile = st / slot_count, slot = st - tile * slot_count;
+  f5t_slot_tiled(bank, refs, lat, slots, nslots, pairs, out, a, tvm, tile_rows, work, tmp, slot, tile, t, nt);
+}
+
+kernel void k3_f5t_down_tiled(device const uchar* bank [[buffer(0)]], device const ulong* refs [[buffer(1)]],
+                              device const bfloat* act [[buffer(2)]], device const uint* slots [[buffer(3)]],
+                              device const uint* nslots [[buffer(4)]], device const uint* pairs [[buffer(5)]],
+                              device bfloat* out [[buffer(6)]], constant F5tArgs& a [[buffer(7)]],
+                              device const float* tvm [[buffer(8)]], constant uint& tile_rows [[buffer(9)]],
+                              constant uint& slot_count [[buffer(10)]],
+                              uint st [[threadgroup_position_in_grid]],
+                              uint t [[thread_index_in_threadgroup]], uint nt [[threads_per_threadgroup]]) {
+  threadgroup float work[F5T_MAX_D], tmp[F5T_MAX_D];
+  const uint tile = st / slot_count, slot = st - tile * slot_count;
+  f5t_slot_tiled(bank, refs, act, slots, nslots, pairs, out, a, tvm, tile_rows, work, tmp, slot, tile, t, nt);
 }
 
 kernel void k3_f5t_up(device const uchar* bank [[buffer(0)]], device const ulong* refs [[buffer(1)]],
