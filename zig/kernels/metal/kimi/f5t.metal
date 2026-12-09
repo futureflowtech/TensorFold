@@ -76,9 +76,11 @@ kernel void k3_f5t_expert(device const uchar* rec [[buffer(0)]],
     }
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
   const device float* scale = (device const float*)(rec + h.scale);
   const float gain = (h.flags & 4u) ? as_type<float>(h.rsv[0]) : 1.0f;
+  for (uint i = t; i < d; i += nt) work[i] = work[i] * (scale[i] * gain);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
   const uint L = h.L, block = h.block, m = h.m;
   for (uint row = t; row < m; row += nt) {
     float acc = 0.0f;
@@ -102,8 +104,7 @@ kernel void k3_f5t_expert(device const uchar* rec [[buffer(0)]],
                      : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
         for (uint z = 0; z < s.B; ++z) w[z + 1] = path[pk * s.k * s.B + j * s.B + z];
         const uint col = *(device const uint*)(rec + s.cols + 4 * j);
-        const float xv = work[col] * (scale[col] * gain);
-        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], xv, acc);
+        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], work[col], acc);
       }
     }
     y[row] = acc;
@@ -159,9 +160,11 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
     }
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
   const device float* scale = (device const float*)(rec + h.scale);
   const float gain = (h.flags & 4u) ? as_type<float>(h.rsv[0]) : 1.0f;
+  for (uint i = t; i < d; i += nt) work[i] = work[i] * (scale[i] * gain);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
   const uint L = h.L, block = h.block, m = min(h.m, M);
   for (uint row = t; row < M; row += nt) {
     if (row >= m) { y[row] = bfloat(0.0f); continue; }
@@ -186,8 +189,7 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
                      : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
         for (uint z = 0; z < s.B; ++z) w[z + 1] = path[pk * s.k * s.B + j * s.B + z];
         const uint col = *(device const uint*)(rec + s.cols + 4 * j);
-        const float xv = work[col] * (scale[col] * gain);
-        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], xv, acc);
+        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], work[col], acc);
       }
     }
     y[row] = bfloat(acc);
