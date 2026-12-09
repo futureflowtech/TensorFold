@@ -46,6 +46,77 @@ pub const Graph = struct {
         };
     }
 
+    fn add(out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator, t: store.Tensor) !void {
+        try out.append(a, t.ref.buf);
+    }
+    /// Every source or prepared tensor the layer still points at. Prepared projections
+    /// have already replaced their source ref, so only live source views are added.
+    fn layerBuffers(l: *const weights.Layer, out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator) !void {
+        try add(out, a, l.in_norm);
+        try add(out, a, l.post_norm);
+        try add(out, a, l.sa_res_norm);
+        try add(out, a, l.sa_res_proj);
+        try add(out, a, l.mlp_res_norm);
+        try add(out, a, l.mlp_res_proj);
+        switch (l.attn) {
+            .kda => |v| {
+                try add(out, a, v.q);
+                try add(out, a, v.k);
+                try add(out, a, v.v);
+                try add(out, a, v.g);
+                try add(out, a, v.o);
+                try add(out, a, v.fa);
+                try add(out, a, v.fb);
+                try add(out, a, v.b);
+                try add(out, a, v.conv_q);
+                try add(out, a, v.conv_k);
+                try add(out, a, v.conv_v);
+                try add(out, a, v.A_log);
+                try add(out, a, v.dt_bias);
+                try add(out, a, v.o_norm);
+            },
+            .mla => |v| {
+                try add(out, a, v.qa);
+                try add(out, a, v.qa_norm);
+                try add(out, a, v.qb);
+                try add(out, a, v.kva);
+                try add(out, a, v.kva_norm);
+                try add(out, a, v.kvb);
+                try add(out, a, v.g);
+                try add(out, a, v.o);
+                if (v.indexer) |i| {
+                    try add(out, a, i.q);
+                    try add(out, a, i.k);
+                    try add(out, a, i.norm);
+                    try add(out, a, i.bias);
+                    try add(out, a, i.weights);
+                }
+            },
+        }
+        switch (l.mlp) {
+            .dense => |v| {
+                try add(out, a, v.gate);
+                try add(out, a, v.up);
+                try add(out, a, v.down);
+            },
+            .moe => |v| {
+                try add(out, a, v.router);
+                try add(out, a, v.bias);
+                try add(out, a, v.down);
+                try add(out, a, v.norm);
+                try add(out, a, v.up);
+                try add(out, a, v.sh_gate);
+                try add(out, a, v.sh_up);
+                try add(out, a, v.sh_down);
+            },
+        }
+
+    fn headBuffers(h: *const weights.Head, out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator) !void {
+        try add(out, a, h.embed);
+        try add(out, a, h.lm_head);
+        try add(out, a, h.norm);
+        try add(out, a, h.res_norm);
+        try add(out, a, h.res_proj);
     pub fn deinit(g: *Graph) void {
         g.prepared.deinit();
         for (g.layers[0..g.ready]) |*layer| if (layer.mlp == .moe) {
