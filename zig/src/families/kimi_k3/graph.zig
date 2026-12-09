@@ -49,6 +49,7 @@ pub const Graph = struct {
     fn add(out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator, t: store.Tensor) !void {
         try out.append(a, t.ref.buf);
     }
+
     /// Every source or prepared tensor the layer still points at. Prepared projections
     /// have already replaced their source ref, so only live source views are added.
     fn layerBuffers(l: *const weights.Layer, out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator) !void {
@@ -110,6 +111,7 @@ pub const Graph = struct {
                 try add(out, a, v.sh_down);
             },
         }
+    }
 
     fn headBuffers(h: *const weights.Head, out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator) !void {
         try add(out, a, h.embed);
@@ -117,6 +119,8 @@ pub const Graph = struct {
         try add(out, a, h.norm);
         try add(out, a, h.res_norm);
         try add(out, a, h.res_proj);
+    }
+
     pub fn deinit(g: *Graph) void {
         g.prepared.deinit();
         for (g.layers[0..g.ready]) |*layer| if (layer.mlp == .moe) {
