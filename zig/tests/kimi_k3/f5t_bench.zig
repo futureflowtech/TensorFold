@@ -2,6 +2,7 @@
 const std = @import("std");
 const mtl = @import("metal");
 const k3 = @import("kimi_k3");
+const f5t_metal = k3.f5t_metal;
 const gpu_mod = @import("gpu.zig");
 const Gpu = gpu_mod.Gpu;
 
@@ -52,7 +53,7 @@ fn median(xs: []f64) f64 {
     return xs[xs.len / 2];
 }
 
-fn runOnce(g: *Gpu, a: Args, bank: *k3.f5t_bank.Bank, refs: mtl.Buffer, x: mtl.Buffer, y: mtl.Buffer, slots: mtl.Buffer, nslots: mtl.Buffer, pairs: mtl.Buffer, max_slots: u32) !f64 {
+fn runOnce(g: *Gpu, p: f5t_metal.Pipelines, a: Args, bank: *k3.f5t_bank.Bank, refs: mtl.Buffer, x: mtl.Buffer, y: mtl.Buffer, slots: mtl.Buffer, nslots: mtl.Buffer, pairs: mtl.Buffer, max_slots: u32) !f64 {
     const cb = g.queue.commandBuffer();
     const enc = cb.compute(.serial);
     const fargs = k3.kernels.F5tArgs{
@@ -66,9 +67,9 @@ fn runOnce(g: *Gpu, a: Args, bank: *k3.f5t_bank.Bank, refs: mtl.Buffer, x: mtl.B
     };
     for (0..a.reps) |_| {
         enc.setPipeline(if (a.tile_rows != 0)
-            (if (a.kind == .gate) g.k.f5t_up_tiled else g.k.f5t_down_tiled)
+            (if (a.kind == .gate) p.up_tiled else p.down_tiled)
         else
-            (if (a.kind == .gate) g.k.f5t_up else g.k.f5t_down));
+            (if (a.kind == .gate) p.up else p.down));
         enc.setBuffer(bank.buf, 0, 0);
         enc.setBuffer(refs, 0, 1);
         enc.setBuffer(x, 0, 2);
@@ -103,6 +104,8 @@ pub fn main(init: std.process.Init) !void {
     };
     var g = try Gpu.init();
     defer g.deinit();
+    var pipes = try f5t_metal.Pipelines.init(g.device, g.lib);
+    defer pipes.deinit();
     var bank = try k3.f5t_bank.Bank.open(init.io, a.bank, g.device, a.experts, a.m, a.d);
     defer bank.deinit();
     if (a.pairs == 0 or a.pairs > a.experts) return error.Usage;
@@ -139,14 +142,14 @@ pub fn main(init: std.process.Init) !void {
         s[2] = a.pairs;
         nslots.slice(u32, 1)[0] = 1;
     }
-    const p = pairs.slice(u32, a.pairs);
-    for (p, 0..) |*v, i| v.* = @intCast(i);
+    const pv = pairs.slice(u32, a.pairs);
+    for (pv, 0..) |*v, i| v.* = @intCast(i);
 
     // Warm the mapping and pipelines; then time one command buffer.
-    _ = try runOnce(&g, a, &bank, refs, x, y, slots, nslots, pairs, max_slots);
+    _ = try runOnce(&g, pipes, a, &bank, refs, x, y, slots, nslots, pairs, max_slots);
     var ms: [16]f64 = undefined;
     const trials = @min(ms.len, @max(3, a.reps / 4));
-    for (0..trials) |i| ms[i] = try runOnce(&g, a, &bank, refs, x, y, slots, nslots, pairs, max_slots);
+    for (0..trials) |i| ms[i] = try runOnce(&g, pipes, a, &bank, refs, x, y, slots, nslots, pairs, max_slots);
     const med = median(ms[0..trials]);
     var bytes: u64 = 0;
     if (a.all) {

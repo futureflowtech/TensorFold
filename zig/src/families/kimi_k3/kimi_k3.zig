@@ -17,6 +17,7 @@ pub const graph = @import("graph.zig");
 pub const backend = @import("backend.zig");
 pub const snapshot = @import("snapshot.zig");
 pub const f5t = @import("f5t/f5t.zig");
+pub const f5t_metal = @import("f5t/metal.zig");
 pub const f5t_bank = @import("f5t_bank.zig");
 
 test {
