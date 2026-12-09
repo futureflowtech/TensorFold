@@ -117,6 +117,40 @@ struct F5tArgs {
   float beta, lin;
 };
 
+
+static inline float f5t_row_value(device const uchar* rec, threadgroup const float* work, uint row,
+                                  device const float* tvm, uint M) {
+  const device f5t_header& h = *(device const f5t_header*)rec;
+  const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
+  const uint L = h.L, block = h.block, m = min(h.m, M);
+  if (row >= m) return 0.0f;
+  float acc = 0.0f;
+  for (uint qq = 0; qq < h.nsec; ++qq) {
+    const device f5t_section& s = sec[qq];
+    if (s.k > h.d || ((h.version == 3 && (h.flags & 128u)) && s.cls > 6)) continue;
+    const uint np = m / (32 * s.V);
+    const uint pk = row / (32 * s.V);
+    if (pk >= np) continue;
+    const uint lane = (row % (32 * s.V)) / s.V;
+    const uint comp = row % s.V;
+    const uint start = (pk * 32 * s.V) % block == 0;
+    const device uint* path = (device const uint*)(rec + s.path);
+    const device uchar* seed = rec + s.seed;
+    const device float* table = (h.version == 3 && (h.flags & 128u))
+        ? tvm + tvm_off[s.cls]
+        : (device const float*)(rec + s.table);
+    for (uint j = 0; j < s.k; ++j) {
+      uint w[9];
+      w[0] = start ? f5t_seed(seed, (pk * 32 * s.V / block) * s.k + j, L - s.B)
+                   : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
+      for (uint z = 0; z < s.B; ++z) w[z + 1] = path[pk * s.k * s.B + j * s.B + z];
+      const uint col = *(device const uint*)(rec + s.cols + 4 * j);
+      acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], work[col], acc);
+    }
+  }
+  return acc;
+}
+
 static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat* x, device bfloat* y,
                                    device const float* tvm, uint M, threadgroup float* work,
                                    threadgroup float* tmp, uint t, uint nt) {
@@ -166,33 +200,80 @@ static inline void f5t_decode_bf16(device const uchar* rec, device const bfloat*
   threadgroup_barrier(mem_flags::mem_threadgroup);
   const device f5t_section* sec = (device const f5t_section*)(rec + h.sections);
   const uint L = h.L, block = h.block, m = min(h.m, M);
-  for (uint row = t; row < M; row += nt) {
-    if (row >= m) { y[row] = bfloat(0.0f); continue; }
-    float acc = 0.0f;
+  bool packed = true;
+  for (uint qq = 0; qq < h.nsec; ++qq) if (sec[qq].V != 4 && sec[qq].V != 2) packed = false;
+  for (uint row0 = 4 * t; row0 < M; row0 += 4 * nt) {
+    if (!packed || row0 + 4 > m) {
+      for (uint r = 0; r < 4; ++r) {
+        const uint row = row0 + r;
+        if (row < M) y[row] = bfloat(f5t_row_value(rec, work, row, tvm, M));
+      }
+      continue;
+    }
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
     for (uint qq = 0; qq < h.nsec; ++qq) {
       const device f5t_section& s = sec[qq];
       if (s.k > d || ((h.version == 3 && (h.flags & 128u)) && s.cls > 6)) continue;
       const uint np = m / (32 * s.V);
-      const uint pk = row / (32 * s.V);
+      const uint pk = row0 / (32 * s.V);
       if (pk >= np) continue;
-      const uint lane = (row % (32 * s.V)) / s.V;
-      const uint comp = row % s.V;
       const uint start = (pk * 32 * s.V) % block == 0;
       const device uint* path = (device const uint*)(rec + s.path);
       const device uchar* seed = rec + s.seed;
       const device float* table = (h.version == 3 && (h.flags & 128u))
           ? tvm + tvm_off[s.cls]
           : (device const float*)(rec + s.table);
-      for (uint j = 0; j < s.k; ++j) {
-        uint w[9];
-        w[0] = start ? f5t_seed(seed, (pk * 32 * s.V / block) * s.k + j, L - s.B)
-                     : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
-        for (uint z = 0; z < s.B; ++z) w[z + 1] = path[pk * s.k * s.B + j * s.B + z];
-        const uint col = *(device const uint*)(rec + s.cols + 4 * j);
-        acc = fma(table[f5t_state(w, lane, s.B, L) * s.V + comp], work[col], acc);
+      if (s.V == 4) {
+        const uint lane = (row0 % 128) / 4;
+        const uint end = (lane + 1) * s.B;
+        const uint wi = (end - 1) >> 5;
+        const uint sh = end - 32 * wi;
+        for (uint j = 0; j < s.k; ++j) {
+          const uint base = pk * s.k * s.B + j * s.B;
+          const uint w0 = wi == 0
+              ? (start ? f5t_seed(seed, (pk * 128 / block) * s.k + j, L - s.B)
+                       : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1])
+              : path[base + wi - 1];
+          const uint w1 = path[base + wi];
+          const uint st = uint(((ulong(w0) << 32 | w1) >> (32 - sh)) & ((1ul << L) - 1));
+          const uint col = *(device const uint*)(rec + s.cols + 4 * j);
+          const device float* wt = table + st * 4;
+          const float xv = work[col];
+          a0 = fma(wt[0], xv, a0);
+          a1 = fma(wt[1], xv, a1);
+          a2 = fma(wt[2], xv, a2);
+          a3 = fma(wt[3], xv, a3);
+        }
+      } else {
+        const uint lane0 = (row0 % 64) / 2;
+        const uint end0 = (lane0 + 1) * s.B, end1 = (lane0 + 2) * s.B;
+        const uint wi0 = (end0 - 1) >> 5, wi1 = (end1 - 1) >> 5;
+        const uint sh0 = end0 - 32 * wi0, sh1 = end1 - 32 * wi1;
+        for (uint j = 0; j < s.k; ++j) {
+          const uint base = pk * s.k * s.B + j * s.B;
+          const uint prev = start ? f5t_seed(seed, (pk * 64 / block) * s.k + j, L - s.B)
+                                  : path[(pk - 1) * s.k * s.B + (j + 1) * s.B - 1];
+          const uint w00 = wi0 == 0 ? prev : path[base + wi0 - 1];
+          const uint w01 = path[base + wi0];
+          const uint w10 = wi1 == 0 ? prev : path[base + wi1 - 1];
+          const uint w11 = path[base + wi1];
+          const uint st0 = uint(((ulong(w00) << 32 | w01) >> (32 - sh0)) & ((1ul << L) - 1));
+          const uint st1 = uint(((ulong(w10) << 32 | w11) >> (32 - sh1)) & ((1ul << L) - 1));
+          const uint col = *(device const uint*)(rec + s.cols + 4 * j);
+          const device float* v0 = table + st0 * 2;
+          const device float* v1 = table + st1 * 2;
+          const float xv = work[col];
+          a0 = fma(v0[0], xv, a0);
+          a1 = fma(v0[1], xv, a1);
+          a2 = fma(v1[0], xv, a2);
+          a3 = fma(v1[1], xv, a3);
+        }
       }
     }
-    y[row] = bfloat(acc);
+    y[row0] = bfloat(a0);
+    y[row0 + 1] = bfloat(a1);
+    y[row0 + 2] = bfloat(a2);
+    y[row0 + 3] = bfloat(a3);
   }
 }
 
