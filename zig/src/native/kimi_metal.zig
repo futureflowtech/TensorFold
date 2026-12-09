@@ -139,9 +139,23 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
     }
     const ram = mtl.ResidencySet.totalRam() orelse return error.KimiUnknownMemoryBudget;
     const limit = @min(ram -| mtl.ResidencySet.margin, ram / 100 * 95);
-    // This conservative scratch allowance is checked against the actual allocations before the server starts.
-    const fixed = 4 * GiB + family.snapshot.bound(&c, @intCast(capacity), family.backend.window) * streams;
-    try budget(a, weight.source + bank_bytes + weight.prepared + fixed + cache, limit, problem);
+    // Measured stream state, prompt states and round scratch; the actual allocations are checked below.
+    const fixed = 5 * GiB / 2 + family.snapshot.bound(&c, @intCast(capacity), family.backend.window) * streams;
+    // With F5T banks, prepare.layer replaces each prepared projection's source ref.
+    // Only the copy stays in the residency set, so source + banks is the resident total.
+    const dedup = c.f5t;
+    const resident = if (dedup) weight.source + bank_bytes + fixed + cache else weight.source + bank_bytes + weight.prepared + fixed + cache;
+    std.log.info("Kimi admission: source={d:.2} GiB banks={d:.2} GiB prepared={d:.2} GiB resident={d:.2} GiB fixed={d:.2} GiB cache={d:.2} GiB limit={d:.2} GiB dedup={}", .{
+        @as(f64, @floatFromInt(weight.source)) / GiB,
+        @as(f64, @floatFromInt(bank_bytes)) / GiB,
+        @as(f64, @floatFromInt(weight.prepared)) / GiB,
+        @as(f64, @floatFromInt(resident)) / GiB,
+        @as(f64, @floatFromInt(fixed)) / GiB,
+        @as(f64, @floatFromInt(cache)) / GiB,
+        @as(f64, @floatFromInt(limit)) / GiB,
+        dedup,
+    });
+    try budget(a, resident, limit, problem);
     const h = try gpa.create(Host);
     h.* = .{ .a = gpa };
     errdefer Host.close(h);
@@ -153,11 +167,17 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
     var physical: u64 = bank_bytes;
     for (h.shards.?.files.items) |file| physical += (try std.Io.Dir.cwd().statFile(io, file.path, .{})).size;
     const working_limit = @min(limit, gpu.device.maxWorkingSet());
-    try budget(a, @max(weight.source, physical) + weight.prepared + fixed + cache, working_limit, problem);
+    const working = if (dedup) weight.source + bank_bytes + fixed + cache else @max(weight.source, physical) + weight.prepared + fixed + cache;
+    std.log.info("Kimi working set: physical={d:.2} GiB need={d:.2} GiB limit={d:.2} GiB", .{
+        @as(f64, @floatFromInt(physical)) / GiB,
+        @as(f64, @floatFromInt(working)) / GiB,
+        @as(f64, @floatFromInt(working_limit)) / GiB,
+    });
+    try budget(a, working, working_limit, problem);
     h.graph = try family.graph.Graph.load(gpa, gpu.device, gpu.queue, &gpu.k, c, h.shards.?.source());
     var buffers: std.ArrayList(mtl.Buffer) = .empty;
     defer buffers.deinit(gpa);
-    try h.shards.?.buffers(&buffers, gpa);
+    if (!dedup) try h.shards.?.buffers(&buffers, gpa);
     h.metal = try M.init(gpa, &h.graph.?, gpu.device, gpu.queue, &gpu.k, streams, @intCast(capacity), buffers.items);
     const m = h.metal.?;
     var actual: u64 = m.last.length();

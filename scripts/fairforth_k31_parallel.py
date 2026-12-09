@@ -107,10 +107,14 @@ def copy_bank(dst: str, m, off: int, size: int) -> None:
     view.release()
 
 
+def checkpoint_name(name: str) -> str:
+    return "language_model.lm_head.weight" if name == "lm_head.weight" else "language_model.model." + name
+
+
 def header_json(entries: list[dict]) -> bytes:
     obj = {}
     for e in entries:
-        obj[e["name"]] = {
+        obj[checkpoint_name(e["name"])] = {
             "dtype": e["dtype"],
             "shape": [int(d) for d in e["shape"]],
             "data_offsets": [e["offset"], e["offset"] + e["size"]],
@@ -179,7 +183,7 @@ def main() -> int:
             f.truncate(8 + shard["header_len"] + shard["total"])
         shard["fd"] = os.open(path, os.O_RDWR)
         for e in shard["entries"]:
-            index_map[e["name"]] = name
+            index_map[checkpoint_name(e["name"])] = name
         total_size += shard["total"]
 
     (out / "model.safetensors.index.json").write_text(

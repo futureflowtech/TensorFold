@@ -43,6 +43,7 @@ def load_shards(out: Path) -> tuple[dict, list[dict]]:
         for name, e in header.items():
             if name == "__metadata__":
                 continue
+            name = name.removeprefix("language_model.model.").removeprefix("language_model.")
             entries[name] = {
                 "shard": shard,
                 "begin": int(e["data_offsets"][0]),

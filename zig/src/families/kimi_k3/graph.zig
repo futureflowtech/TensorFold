@@ -31,6 +31,8 @@ pub const Graph = struct {
     }
 
     pub fn buffers(g: *const Graph, out: *std.ArrayList(mtl.Buffer), a: std.mem.Allocator) !void {
+        for (g.layers[0..g.ready]) |*layer| try layerBuffers(layer, out, a);
+        try headBuffers(&g.head, out, a);
         try out.appendSlice(a, g.prepared.bufs.items);
         for (g.layers[0..g.ready]) |layer| if (layer.mlp == .moe) {
             try out.append(a, layer.mlp.moe.table);

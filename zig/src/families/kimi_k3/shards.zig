@@ -6,9 +6,16 @@ const header = @import("shard_header.zig");
 const st = @import("safetensors");
 const config = @import("config.zig");
 const f5t_bank = @import("f5t_bank.zig");
+const Ref = @import("kernels.zig").Ref;
 
 const Entry = header.Entry;
-const File = struct { path: [:0]const u8, map: ?mtl.MappedFile = null, buffer: ?mtl.Buffer = null, entries: std.StringHashMapUnmanaged(Entry) = .empty };
+const File = struct {
+    path: [:0]const u8,
+    map: ?mtl.MappedFile = null,
+    buffer: ?mtl.Buffer = null,
+    tensors: std.ArrayListUnmanaged(mtl.Buffer) = .empty,
+    entries: std.StringHashMapUnmanaged(Entry) = .empty,
+};
 
 /// Our tensor name for a checkpoint name: the language model's prefixes dropped; null for vision tensors.
 pub const shortName = header.shortName;
@@ -68,12 +75,12 @@ pub const Shards = struct {
     /// Map file `i` and wrap it in a no-copy buffer; its header must put every tensor 8-byte aligned.
     fn load(s: *Shards, i: u32) !*File {
         const f = &s.files.items[i];
-        if (f.buffer != null) return f;
+        if (f.map != null) return f;
         const a = s.arena.allocator();
         const map = try mtl.MappedFile.open(f.path);
         errdefer map.deinit();
         f.entries = try header.parse(a, map.bytes[0..map.size]);
-        f.buffer = try s.device.bufferNoCopy(map.bytes.ptr, map.bytes.len, mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
+        if (!s.cfg.f5t) f.buffer = try s.device.bufferNoCopy(map.bytes.ptr, map.bytes.len, mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
         f.map = map;
         return f;
     }
@@ -114,7 +121,8 @@ pub const Shards = struct {
             .u8 => .u8,
             else => return error.UnsupportedDType,
         };
-        const t = store.Tensor{ .ref = .{ .buf = f.buffer.?, .off = e.offset }, .dtype = dtype_in_store, .shape = e.shape, .rank = e.rank };
+        const ref: Ref = if (s.cfg.f5t) try s.tensorRef(f, e) else .{ .buf = f.buffer.?, .off = e.offset };
+        const t = store.Tensor{ .ref = ref, .dtype = dtype_in_store, .shape = e.shape, .rank = e.rank };
         if (shape.len == 0) {
             if (t.dtype != dtype) return error.TensorShape;
         } else t.expect(dtype, shape) catch |err| {
@@ -124,13 +132,30 @@ pub const Shards = struct {
         return t;
     }
 
-    /// The buffers of every file mapped so far, for a residency set.
+    /// A page-aligned no-copy view of one tensor. Prepared projections are copied and
+    /// their source view is never put in the residency set, so it stays evictable.
+    fn tensorRef(s: *Shards, f: *File, e: Entry) !Ref {
+        const map = f.map.?;
+        const base = @intFromPtr(map.bytes.ptr);
+        const start = base + e.offset;
+        const page = std.heap.pageSize();
+        const lo = start & ~(page - 1);
+        const hi = std.mem.alignForward(usize, start + e.bytes, page);
+        const buf = try s.device.bufferNoCopy(@ptrFromInt(lo), hi - lo, mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
+        try f.tensors.append(s.arena.allocator(), buf);
+        return .{ .buf = buf, .off = start - lo };
+    }
+
+    /// Whole-file buffers only for the non-f5t path; prepared projections use per-tensor
+    /// source views that the graph drops from residency.
     pub fn buffers(s: *const Shards, out: *std.ArrayList(mtl.Buffer), gpa: std.mem.Allocator) !void {
+        if (s.cfg.f5t) return;
         for (s.files.items) |f| if (f.buffer) |b| try out.append(gpa, b);
     }
 
     pub fn deinit(s: *Shards) void {
         for (s.files.items) |f| {
+            for (f.tensors.items) |b| b.deinit();
             if (f.buffer) |b| b.deinit();
             if (f.map) |m| m.deinit();
         }
