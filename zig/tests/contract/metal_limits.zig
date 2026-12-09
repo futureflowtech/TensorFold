@@ -85,7 +85,6 @@ fn resolve(a: std.mem.Allocator, device: mtl.Device, d: limits.MetalLaunch, comp
     var text: []const u8 = undefined;
     var head: []const u8 = "";
     var frags = false;
-<<<<<<< HEAD
     if (std.mem.startsWith(u8, d.name, "dory ")) {
         if (std.mem.startsWith(u8, d.name, "dory exl3_m3_4sg ")) {
             if (!assemble) return undefined;
