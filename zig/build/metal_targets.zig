@@ -391,6 +391,15 @@ pub fn metalTargets(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     }) });
     b.installArtifact(k3_f5t);
     b.step("tf-k3-f5t", "Kimi K3.1 with resident F5VB banks: load a cut model and run a token").dependOn(&b.addInstallArtifact(k3_f5t, .{}).step);
+    const k3_f5t_bench = b.addExecutable(.{ .name = "tf-k3-f5t-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/kimi_k3/f5t_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{ .{ .name = "metal", .module = metal }, .{ .name = "kimi_k3", .module = kimi }, .{ .name = "kimi_metallib", .module = kimi_bytes } },
+    }) });
+    b.installArtifact(k3_f5t_bench);
+    b.step("tf-k3-f5t-bench", "One real F5VB bank: warm GPU ms for one expert or one routed slot per expert").dependOn(&b.addInstallArtifact(k3_f5t_bench, .{}).step);
     const k3_cluster = b.addExecutable(.{ .name = "tf-k3-cluster", .root_module = b.createModule(.{
         .root_source_file = b.path("zig/tests/kimi_k3/cluster.zig"),
         .target = target,
